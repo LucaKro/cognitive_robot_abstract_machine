@@ -11,5 +11,10 @@ Luca's vision: prior from context + high-rate refit on observations (no ground t
 Scratch ambiguity.py: clean poses fit perfectly; hypothesis sets (true + 3 wrong, both kinds) pick
 true 95 % rev / 53 % pris at 10 %. realnoise_local.py: real error ORDER (smooth drift, lag-1 0.9,
 not repeatable across recordings) causes the median (rev 10 %: 10.8 deg real vs 1.5 shuffled);
-tails (>30 deg) equal in all variants = error size vs short motion -> prior needed. 4 fits too slow.
-Next: correlated-noise (AR(1)/GLS) fit test; then incremental update; then simulated closed loop.
+tails (>30 deg) equal in all variants = error size vs short motion -> prior needed.
+Autonomous loop (Luca 11-30): target 10 Hz, accuracy first, speed argued for a deployment machine.
+Live log artifact https://claude.ai/artifact/WkqDey6Yrxc4XT38LyrtPm (scratchpad online_estimation.html).
+GLS/AR(1) whitening: worse everywhere, discarded. Warm refit = cold accuracy at ~1/10 cost (smoke).
+Warm hypothesis sets (online_hyp.py): rev 10 % 3.99 [8.6] vs 8.44 [79.5] no prior; pris 4.48 [75.0];
+a single wrong-kind prior never recovers. Compiled SE(3) exp 14-32x faster than scipy.
+Next: incremental + closedloop.py results; drawer-vs-tilted-hinge selection; compiled update loop.
