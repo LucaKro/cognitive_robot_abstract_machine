@@ -20,4 +20,5 @@ both kinds, chosen by plain summed cost (crediting the tight belief: discarded o
 Compiled warm update (scratch fastrefine.py, numba, MAP too): identical estimates, 9-12x faster.
 Early drawer confusion = real handle tilt (3.75 deg at 10 %), not selection.
 Every 3rd pose: same accuracy, set update ~10 ms p50 / 30 ms p90 (online_fast.py, 413 motions).
-Next: cheap first update (prior_start + compiled refine); drawer tail (real early tilt).
+Each track starts from its own prior (7 ms, better than multi-start). Closed loop with final pipeline: same/lower misalignment.
+Goal met in scratch. Next: Luca decides on bringing it into the library (numba dependency, belief/alternatives interface).
