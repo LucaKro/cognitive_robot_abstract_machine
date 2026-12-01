@@ -1,9 +1,9 @@
 """
-How well a screw motion fit recovers the joints of the RBO dataset.
+How well a screw motion fit predicts the joint motions of the RBO dataset.
 
-The dataset has no ground truth for its joints' axes. Each joint motion is therefore
-compared with a reference made from the fits of the *other* interactions with the same
-object, recording date and joint, and with the fit of all its own observations.
+The dataset measures the poses of each part, but no joint axes. A fit is therefore judged
+by the motion itself: moved along the fitted screw axis, how far does the child's handle
+end up from where the recording has it, over the part of the motion the fit has not seen.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
+from scipy.spatial.transform import RigidTransform
 from typing_extensions import Self
 
 from experiments.articulation_estimation.rbo_dataset import JointKind, JointMotion
@@ -25,200 +26,119 @@ from semantic_digital_twin.articulation_estimation.observations import (
 )
 
 
-# %% axes
+# %% the handle
 
 
 @dataclass(kw_only=True)
-class JointAxis:
+class Handle:
     """
-    A joint's normalized screw axis in its parent part's frame, oriented so that it can
-    be compared with others of the same joint.
-    """
-
-    kind: JointKind
-    """
-    The kind of joint the dataset gives the motion.
+    The point of a child part whose motion a fit is judged by: the farthest from the
+    turning axis at mid height for a revolute joint, the foremost in the direction of
+    motion for a prismatic one, where a hand or a gripper would usually pull.
     """
 
-    entries: npt.NDArray[np.float64]
+    point: npt.NDArray[np.float64]
     """
-    The rotation and then the translation per unit of position. For a prismatic joint
-    the rotation is zero and the translation a unit vector.
+    The point in the frame of the child's marker set, shape (3,).
     """
+
+    @classproperty
+    def surface_point_count(cls) -> int:
+        """
+        How many points of the child's surface are candidates.
+        """
+        return 20000
+
+    @classproperty
+    def mid_height_share(cls) -> float:
+        """
+        For a revolute joint, how far along the axis a candidate may lie from the part's
+        middle, as a share of the part's extent along it.
+        """
+        return 0.25
 
     @classmethod
-    def from_screw_axis_entries(
-        cls,
-        *,
-        kind: JointKind,
-        entries: npt.NDArray[np.float64],
-        child_position: npt.NDArray[np.float64],
+    def from_motion(
+        cls, *, motion: JointMotion, screw_axis_entries: npt.NDArray[np.float64]
     ) -> Self:
         """
-        :param entries: A screw axis, which may turn a little even for a prismatic joint.
-        :param child_position: Where the child part is, in the parent's frame.
-        :return: The axis normalized for the joint's kind: a prismatic joint keeps only
-            the direction in which the child's origin moves, a revolute joint its unit
-            rotation.
+        :param screw_axis_entries: A screw axis of the motion, which locates the joint.
         """
-        if kind == JointKind.PRISMATIC:
-            translation = cls.child_velocity(
-                entries=entries, child_position=child_position
-            )
-            translation = translation / np.linalg.norm(translation)
-            return cls(kind=kind, entries=np.concatenate([np.zeros(3), translation]))
-        return cls(kind=kind, entries=entries / np.linalg.norm(entries[:3]))
+        local = motion.joint.child_mesh.surface_points(count=cls.surface_point_count)
+        first = motion.observations.parent_T_child_stack[0]
+        placed = local @ first[:3, :3].T + first[:3, 3]
+        rotation, translation = screw_axis_entries[:3], screw_axis_entries[3:]
+        if motion.joint.kind == JointKind.PRISMATIC:
+            centre = placed.mean(axis=0)
+            motion_direction = translation + np.cross(rotation, centre)
+            return cls(point=local[np.argmax(placed @ motion_direction)])
+        direction = rotation / np.linalg.norm(rotation)
+        axis_point = np.cross(rotation, translation) / (rotation @ rotation)
+        along = (placed - placed.mean(axis=0)) @ direction
+        middle = np.abs(along) <= cls.mid_height_share * np.ptp(along)
+        relative = placed - axis_point
+        distance = np.linalg.norm(
+            relative - np.outer(relative @ direction, direction), axis=1
+        )
+        return cls(point=local[np.flatnonzero(middle)[np.argmax(distance[middle])]])
+
+
+# %% predictions
+
+
+@dataclass(kw_only=True)
+class PredictionErrors:
+    """
+    How far the handle a screw axis predicts lies from the recorded one, over the
+    observations from one of them on.
+    """
+
+    median_meters: float
+    """
+    The median distance.
+    """
+
+    largest_meters: float
+    """
+    The largest distance.
+    """
 
     @classmethod
-    def child_velocity(
+    def from_screw_axis(
         cls,
         *,
-        entries: npt.NDArray[np.float64],
-        child_position: npt.NDArray[np.float64],
-    ) -> npt.NDArray[np.float64]:
+        screw_axis_entries: npt.NDArray[np.float64],
+        parent_T_child_stack: npt.NDArray[np.float64],
+        start: int,
+        handle: Handle,
+    ) -> Self:
         r"""
-        :param entries: A screw axis :math:`(\omega, v)`.
-        :param child_position: A point :math:`p` in the parent's frame.
-        :return: How fast the point moves per unit of position, :math:`v + \omega \times
-            p`. Unlike :math:`v` alone, the velocity of the parent's origin, it does not
-            depend on where that origin lies when the axis turns.
+        :param screw_axis_entries: The screw axis :math:`S` that predicts the motion.
+        :param start: The observation the prediction starts from, the last a fit saw.
+        :return: The distances between the recorded handle and the handle moved from the
+            pose at ``start`` along :math:`S` to the position that comes closest to each
+            later pose: the projection of the displacement's logarithm onto :math:`S`.
         """
-        return entries[3:] + np.cross(entries[:3], child_position)
-
-    @property
-    def direction(self) -> npt.NDArray[np.float64]:
-        """
-        The unit direction the joint turns about or slides along.
-        """
-        part = (
-            self.entries[3:] if self.kind == JointKind.PRISMATIC else self.entries[:3]
+        later = parent_T_child_stack[start:]
+        displacements = later @ np.linalg.inv(later[0])
+        positions = (
+            RigidTransform.from_matrix(displacements).as_exp_coords()
+            @ screw_axis_entries
+            / (screw_axis_entries @ screw_axis_entries)
         )
-        return part / np.linalg.norm(part)
-
-    @property
-    def point(self) -> npt.NDArray[np.float64]:
-        """
-        For a revolute joint, the point of its axis closest to the parent's origin.
-        """
-        return np.cross(self.entries[:3], self.entries[3:])
-
-    @property
-    def pitch(self) -> float:
-        """
-        For a revolute joint, how far it advances along its axis per radian, in meters.
-        """
-        return float(self.entries[:3] @ self.entries[3:])
-
-    def aligned_with(self, *, other: JointAxis) -> JointAxis:
-        """
-        :return: This axis, or the same motion in the opposite direction if that points
-            the way ``other`` does.
-        """
-        if self.direction @ other.direction >= 0:
-            return self
-        return JointAxis(kind=self.kind, entries=-self.entries)
-
-    @classmethod
-    def combine(cls, *, axes: list[JointAxis]) -> Self:
-        """
-        :param axes: Axes of the same joint, of the same kind.
-        :return: Their mean direction, and for revolute joints the median axis point and
-            the median pitch, so that a single poor fit does not move the result.
-        """
-        kind = axes[0].kind
-        aligned = [axis.aligned_with(other=axes[0]) for axis in axes]
-        direction = np.mean([axis.direction for axis in aligned], axis=0)
-        direction /= np.linalg.norm(direction)
-        if kind == JointKind.PRISMATIC:
-            return cls(kind=kind, entries=np.concatenate([np.zeros(3), direction]))
-        point = np.median([axis.point for axis in aligned], axis=0)
-        point -= direction * (point @ direction)
-        pitch = float(np.median([axis.pitch for axis in aligned]))
+        predicted = (
+            RigidTransform.from_exp_coords(
+                np.outer(positions, screw_axis_entries)
+            ).as_matrix()
+            @ later[0]
+        )
+        point = np.r_[handle.point, 1.0]
+        distances = np.linalg.norm(
+            (predicted @ point)[:, :3] - (later @ point)[:, :3], axis=1
+        )
         return cls(
-            kind=kind,
-            entries=np.concatenate(
-                [direction, -np.cross(direction, point) + pitch * direction]
-            ),
-        )
-
-
-@dataclass(kw_only=True)
-class AxisErrors:
-    """
-    How far an estimated axis lies from a target axis of the same joint.
-    """
-
-    direction_degrees: float
-    """
-    The angle between the two directions.
-    """
-
-    axis_distance_millimeters: float | None
-    """
-    For a revolute joint, the distance between the axes next to the child part.
-    """
-
-    pitch_millimeters_per_radian: float | None
-    """
-    For a revolute joint, the difference in how far the axes advance per radian.
-    """
-
-    rotation_degrees_per_meter: float | None
-    """
-    For a prismatic joint, how much the estimated screw axis turns the child per meter of
-    sliding, which a prismatic joint should not.
-    """
-
-    @classmethod
-    def between(
-        cls,
-        *,
-        estimated_entries: npt.NDArray[np.float64],
-        target: JointAxis,
-        child_position: npt.NDArray[np.float64],
-    ) -> Self:
-        """
-        :param estimated_entries: The fitted screw axis, unnormalized for the kind.
-        :param target: The axis to compare with.
-        :param child_position: Where the child part is, in the parent's frame.
-        """
-        estimated = JointAxis.from_screw_axis_entries(
-            kind=target.kind,
-            entries=estimated_entries,
-            child_position=child_position,
-        ).aligned_with(other=target)
-        direction_degrees = float(
-            np.degrees(
-                np.arctan2(
-                    np.linalg.norm(np.cross(estimated.direction, target.direction)),
-                    estimated.direction @ target.direction,
-                )
-            )
-        )
-        if target.kind == JointKind.PRISMATIC:
-            rotation = estimated_entries[:3] / np.linalg.norm(
-                JointAxis.child_velocity(
-                    entries=estimated_entries, child_position=child_position
-                )
-            )
-            return cls(
-                direction_degrees=direction_degrees,
-                axis_distance_millimeters=None,
-                pitch_millimeters_per_radian=None,
-                rotation_degrees_per_meter=float(np.degrees(np.linalg.norm(rotation))),
-            )
-        target_point_near_child = target.point + target.direction * (
-            (child_position - target.point) @ target.direction
-        )
-        offset = target_point_near_child - estimated.point
-        offset -= estimated.direction * (offset @ estimated.direction)
-        return cls(
-            direction_degrees=direction_degrees,
-            axis_distance_millimeters=float(1e3 * np.linalg.norm(offset)),
-            pitch_millimeters_per_radian=float(
-                1e3 * abs(estimated.pitch - target.pitch)
-            ),
-            rotation_degrees_per_meter=None,
+            median_meters=float(np.median(distances)),
+            largest_meters=float(np.max(distances)),
         )
 
 
@@ -301,18 +221,6 @@ class FullFit:
         """
         return float(1.4826 * np.median(np.abs(values - np.median(values))))
 
-    @property
-    def axis(self) -> JointAxis:
-        """
-        The fitted axis, normalized for the joint's kind at the child's first observed
-        position.
-        """
-        return JointAxis.from_screw_axis_entries(
-            kind=self.motion.joint.kind,
-            entries=self.screw_axis_entries,
-            child_position=self.motion.observations.parent_T_child_stack[0, :3, 3],
-        )
-
     @classproperty
     def excursion_median_window(cls) -> int:
         """
@@ -365,14 +273,9 @@ class PartialFitResult:
     How many observations the fit saw.
     """
 
-    errors_to_reference: AxisErrors
+    prediction_errors: PredictionErrors
     """
-    The errors against the reference made from the other interactions.
-    """
-
-    errors_to_full_fit: AxisErrors
-    """
-    The errors against the fit of all the motion's observations.
+    How well it predicts the handle over the rest of the motion.
     """
 
     seconds: float
@@ -437,9 +340,10 @@ class JointMotionResult:
     The time the full fit took.
     """
 
-    full_fit_errors_to_reference: AxisErrors
+    full_fit_prediction_errors: PredictionErrors
     """
-    The errors of the full fit against the reference made from the other interactions.
+    How well the full fit predicts the handle over the whole motion: the part of the
+    motion a screw cannot explain, such as the play of a hinge.
     """
 
     partial_fits: list[PartialFitResult] = field(default_factory=list)
@@ -451,19 +355,12 @@ class JointMotionResult:
 @dataclass(kw_only=True)
 class JointEvaluation:
     """
-    Evaluates one joint motion against the fits of the other interactions with the same
-    joint.
+    Evaluates one joint motion by how well fits of it predict its handle.
     """
 
     full_fit: FullFit
     """
     The fit of all the motion's observations.
-    """
-
-    other_fits: list[FullFit]
-    """
-    The full fits of the other interactions with the same object, recording date and
-    joint.
     """
 
     excursion_fractions: list[float] = field(default_factory=lambda: [0.1, 0.25, 0.5])
@@ -473,12 +370,12 @@ class JointEvaluation:
 
     def evaluate(self) -> JointMotionResult:
         """
-        :return: The errors of the full fit and of the partial fits.
+        :return: The prediction errors of the full fit and of the partial fits.
         """
         motion = self.full_fit.motion
-        reference = JointAxis.combine(axes=[other.axis for other in self.other_fits])
-        full_axis = self.full_fit.axis.aligned_with(other=reference)
-        child_position = motion.observations.parent_T_child_stack[0, :3, 3]
+        handle = Handle.from_motion(
+            motion=motion, screw_axis_entries=self.full_fit.screw_axis_entries
+        )
         excursion = self.full_fit.excursion
         return JointMotionResult(
             interaction_name=motion.interaction.name,
@@ -491,10 +388,11 @@ class JointEvaluation:
             position_standard_deviation=self.full_fit.noise.position_standard_deviation,
             orientation_standard_deviation=self.full_fit.noise.orientation_standard_deviation,
             full_fit_seconds=self.full_fit.seconds,
-            full_fit_errors_to_reference=AxisErrors.between(
-                estimated_entries=self.full_fit.screw_axis_entries,
-                target=reference,
-                child_position=child_position,
+            full_fit_prediction_errors=PredictionErrors.from_screw_axis(
+                screw_axis_entries=self.full_fit.screw_axis_entries,
+                parent_T_child_stack=motion.observations.parent_T_child_stack,
+                start=0,
+                handle=handle,
             ),
             partial_fits=[
                 self.partial_fit_result(
@@ -502,48 +400,35 @@ class JointEvaluation:
                     observation_count=int(
                         np.argmax(excursion >= fraction * excursion[-1]) + 1
                     ),
-                    reference=reference,
-                    full_axis=full_axis,
-                    child_position=child_position,
+                    handle=handle,
                 )
                 for fraction in self.excursion_fractions
             ],
         )
 
     def partial_fit_result(
-        self,
-        *,
-        fraction: float,
-        observation_count: int,
-        reference: JointAxis,
-        full_axis: JointAxis,
-        child_position: npt.NDArray[np.float64],
+        self, *, fraction: float, observation_count: int, handle: Handle
     ) -> PartialFitResult:
         """
-        :return: The errors of the fit of the first ``observation_count`` observations,
-            with the noise the full fit estimated.
+        :return: How well the fit of the first ``observation_count`` observations, with
+            the noise the full fit estimated, predicts the handle from its last one on.
         """
-        observations = PoseObservations(
-            parent_T_child_stack=self.full_fit.motion.observations.parent_T_child_stack[
-                : max(observation_count, PoseObservations.required_observation_count)
-            ]
-        )
+        stack = self.full_fit.motion.observations.parent_T_child_stack
+        count = max(observation_count, PoseObservations.required_observation_count)
         start = time.perf_counter()
-        fit = ScrewMotionFit.fit(observations=observations, noise=self.full_fit.noise)
+        fit = ScrewMotionFit.fit(
+            observations=PoseObservations(parent_T_child_stack=stack[:count]),
+            noise=self.full_fit.noise,
+        )
         seconds = time.perf_counter() - start
-        entries = fit.screw_axis.to_np()
         return PartialFitResult(
             excursion_fraction=fraction,
-            observation_count=len(observations.parent_T_child_stack),
-            errors_to_reference=AxisErrors.between(
-                estimated_entries=entries,
-                target=reference,
-                child_position=child_position,
-            ),
-            errors_to_full_fit=AxisErrors.between(
-                estimated_entries=entries,
-                target=full_axis,
-                child_position=child_position,
+            observation_count=count,
+            prediction_errors=PredictionErrors.from_screw_axis(
+                screw_axis_entries=fit.screw_axis.to_np(),
+                parent_T_child_stack=stack,
+                start=count - 1,
+                handle=handle,
             ),
             seconds=seconds,
         )

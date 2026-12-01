@@ -369,7 +369,8 @@ The positions the fit observed are not limits of the connection: the door may we
 was seen to.
 
 [Estimating connections from recorded motions](articulation_estimation_rbo.md) measures how well the
-fit recovers real joints recorded by motion capture, and compares it with other estimators.
+fit predicts the motion of real parts recorded by motion capture, and compares it with other
+estimators.
 
 ## How the fit works
 

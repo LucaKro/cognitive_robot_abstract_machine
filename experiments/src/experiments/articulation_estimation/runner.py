@@ -10,7 +10,6 @@ from __future__ import annotations
 # %% imports
 import argparse
 import json
-from collections import defaultdict
 from dataclasses import dataclass, field
 from multiprocessing import Pool
 from pathlib import Path
@@ -38,8 +37,8 @@ from semantic_digital_twin.articulation_estimation.observations import Observati
 @dataclass(kw_only=True)
 class RBOExperiment:
     """
-    Fits every joint motion of the chosen objects, then evaluates each against the
-    others of the same object, recording date and joint.
+    Fits every joint motion of the chosen objects, then evaluates each by how well its
+    fits predict the motion of its handle.
     """
 
     dataset: RBODataset
@@ -68,12 +67,6 @@ class RBOExperiment:
     that barely moved shows little of its axis.
     """
 
-    smallest_group_size: int = 3
-    """
-    The fewest motions of one joint for which they are evaluated, so that each reference
-    combines at least two other fits.
-    """
-
     initial_noise: ObservationNoise = field(
         default_factory=lambda: ObservationNoise(
             position_standard_deviation=1e-3, orientation_standard_deviation=5e-3
@@ -85,8 +78,7 @@ class RBOExperiment:
 
     def run(self) -> list[JointMotionResult]:
         """
-        :return: The evaluation of every joint motion that moved far enough, of joints
-            with at least :attr:`smallest_group_size` such motions.
+        :return: The evaluation of every joint motion that moved far enough.
         """
         interactions = [
             interaction
@@ -99,25 +91,10 @@ class RBOExperiment:
                 for fits in pool.imap_unordered(self.full_fits, interactions)
                 for fit in fits
             ]
-            groups = defaultdict(list)
-            for fit in full_fits:
-                if fit.excursion[-1] >= self.smallest_excursion[fit.motion.joint.kind]:
-                    interaction = fit.motion.interaction
-                    groups[
-                        (
-                            interaction.object_name,
-                            interaction.recording_date,
-                            fit.motion.joint_index,
-                        )
-                    ].append(fit)
             evaluations = [
-                JointEvaluation(
-                    full_fit=fit,
-                    other_fits=[other for other in group if other is not fit],
-                )
-                for group in groups.values()
-                if len(group) >= self.smallest_group_size
-                for fit in group
+                JointEvaluation(full_fit=fit)
+                for fit in full_fits
+                if fit.excursion[-1] >= self.smallest_excursion[fit.motion.joint.kind]
             ]
             return list(pool.imap_unordered(JointEvaluation.evaluate, evaluations))
 

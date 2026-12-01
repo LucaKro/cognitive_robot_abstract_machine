@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 import pytest
+import trimesh
 import yaml
 from numpy.testing import assert_allclose
 from scipy.spatial.transform import RigidTransform, Rotation
@@ -30,7 +31,11 @@ from experiments.articulation_estimation.rbo_dataset import (
     RecordFileTemplate,
     RigidBodyPosesColumn,
 )
-from experiments.articulation_estimation.evaluation import FullFit, JointAxis
+from experiments.articulation_estimation.evaluation import (
+    FullFit,
+    Handle,
+    PredictionErrors,
+)
 from experiments.articulation_estimation.runner import RBOExperiment
 from semantic_digital_twin.articulation_estimation.observations import ObservationNoise
 
@@ -231,6 +236,9 @@ class SyntheticDataset:
         )
         configuration.parent.mkdir(parents=True)
         configuration.write_text(yaml.safe_dump(self.model_contents))
+        mesh = self.directory / DatasetDirectory.MODELS / self.mesh_path
+        mesh.parent.mkdir(parents=True)
+        trimesh.creation.box(extents=self.part_extents).export(mesh)
         for seed, name in enumerate(self.interaction_names(count=interaction_count)):
             self.joint.write_rigid_body_poses(
                 path=self.directory
@@ -243,19 +251,39 @@ class SyntheticDataset:
             )
         return RBODataset(directory=self.directory)
 
+    part_extents: tuple[float, float, float] = (0.4, 0.05, 0.3)
+    """
+    The size of the box that is the mesh of both parts, centred on their marker sets.
+    """
+
     @property
-    def model_contents(self) -> dict[str, list[dict[str, object]]]:
+    def mesh_path(self) -> str:
+        """
+        The mesh of both parts, relative to the models directory.
+        """
+        return f"{self.object_name}/meshes/part.obj"
+
+    @property
+    def model_contents(self) -> dict[str, object]:
         """
         The object model as its configuration file holds it.
         """
+        identity = "<origin xyz='0 0 0' rpy='0 0 0'/>"
         return {
+            "link_name_prefix": "rb",
+            "link_ids": {
+                self.joint.parent_marker_set: "0",
+                self.joint.child_marker_set: "1",
+            },
             "joints": [
                 {
                     "rb1_id": self.joint.parent_marker_set,
                     "rb2_id": self.joint.child_marker_set,
                     "type": str(self.joint.kind),
                 }
-            ]
+            ],
+            "meshes": {"rb0": self.mesh_path, "rb1": self.mesh_path},
+            "mesh_poses": {"rb0": identity, "rb1": identity},
         }
 
 
@@ -459,8 +487,8 @@ def test_experiment_recovers_a_joint_recorded_three_times(
     joint: SyntheticJoint, tmp_path: Path
 ):
     """
-    Each of three recordings of the same joint agrees with the reference the other two
-    make.
+    Each of three recordings of the same joint is predicted to within the noise by its
+    full fit, and its partial fits predict the rest of it.
     """
     rbo = SyntheticDataset(directory=tmp_path, joint=joint).write(interaction_count=3)
 
@@ -469,26 +497,74 @@ def test_experiment_recovers_a_joint_recorded_three_times(
     assert len(results) == 3
     for result in results:
         assert result.kind == joint.kind
-        assert result.full_fit_errors_to_reference.direction_degrees < 0.5
+        assert result.full_fit_prediction_errors.median_meters < 0.002
         assert len(result.partial_fits) == 3
+        for partial_fit in result.partial_fits:
+            assert partial_fit.prediction_errors.median_meters < 0.01
 
 
-# %% Axes
-@pytest.mark.parametrize("child_distance", [0.0, 0.5, 5.0])
-def test_prismatic_direction_is_the_child_sliding_direction(child_distance: float):
+# %% Handles and predictions
+def test_handle_of_a_door_is_its_far_edge_at_mid_height(tmp_path: Path):
     """
-    A fit of a slide that turns a little gives the direction the child moves in, however
-    far the child lies from the parent's origin.
+    The handle of a turning part is the point of its surface farthest from the axis,
+    away from its top and bottom.
     """
-    sliding_direction = np.array([0.6, 0.8, 0.0])
-    rotation = np.array([0.0, 0.0, 0.05])
-    child_position = child_distance * np.array([0.3, -0.4, 0.866])
-    entries = np.concatenate(
-        [rotation, sliding_direction - np.cross(rotation, child_position)]
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=1
+    )
+    (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
+    joint = revolute_joint()
+
+    handle = Handle.from_motion(
+        motion=motion, screw_axis_entries=joint.screw_axis_entries
     )
 
-    axis = JointAxis.from_screw_axis_entries(
-        kind=JointKind.PRISMATIC, entries=entries, child_position=child_position
+    surface = motion.joint.child_mesh.surface_points(count=Handle.surface_point_count)
+    first = motion.observations.parent_T_child_stack[0]
+    placed = surface @ first[:3, :3].T + first[:3, 3]
+    handle_placed = first[:3, :3] @ handle.point + first[:3, 3]
+    axis_point = np.array([0.3, 0.0, 0.0])
+    radial = lambda points: np.linalg.norm((points - axis_point)[..., :2], axis=-1)
+    assert radial(handle_placed) == pytest.approx(radial(placed).max(), abs=0.01)
+    assert abs(handle_placed[2] - placed[:, 2].mean()) <= 0.25 * np.ptp(placed[:, 2])
+
+
+@pytest.mark.parametrize(
+    "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
+)
+def test_true_screw_axis_predicts_the_motion_exactly(joint: SyntheticJoint):
+    """
+    Without noise, the screw axis that moved the child predicts its handle exactly, from
+    any observation on and whatever its scale.
+    """
+    handle = Handle(point=np.array([0.2, 0.0, 0.1]))
+
+    errors = PredictionErrors.from_screw_axis(
+        screw_axis_entries=2.5 * joint.screw_axis_entries,
+        parent_T_child_stack=joint.parent_T_child_stack,
+        start=30,
+        handle=handle,
     )
 
-    assert_allclose(axis.direction, sliding_direction)
+    assert errors.largest_meters == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_tilted_axis_misses_the_handle_by_its_lever():
+    """
+    An axis tilted by an angle predicts a handle at its lever from the axis off by about
+    that lever times the angle once the part has turned.
+    """
+    joint = revolute_joint()
+    tilt = np.radians(2.0)
+    tilted = joint.screw_axis_entries.copy()
+    tilted[:3] = [np.sin(tilt), 0.0, np.cos(tilt)]
+    tilted[3:] = -np.cross(tilted[:3], [0.3, 0.0, 0.0])
+
+    errors = PredictionErrors.from_screw_axis(
+        screw_axis_entries=tilted,
+        parent_T_child_stack=joint.parent_T_child_stack,
+        start=0,
+        handle=Handle(point=np.array([0.0, 0.0, 0.15])),
+    )
+
+    assert 0.0 < errors.median_meters < errors.largest_meters
