@@ -21,4 +21,7 @@ Compiled warm update (scratch fastrefine.py, numba, MAP too): identical estimate
 Early drawer confusion = real handle tilt (3.75 deg at 10 %), not selection.
 Every 3rd pose: same accuracy, set update ~10 ms p50 / 30 ms p90 (online_fast.py, 413 motions).
 Each track starts from its own prior (7 ms, better than multi-start). Closed loop with final pipeline: same/lower misalignment.
-Goal met in scratch. Next: Luca decides on bringing it into the library (numba dependency, belief/alternatives interface).
+Goal met in scratch. Luca 12-01: numba OK as dependency; belief/alternatives interface: discuss later.
+12-01: 100-pose budget (stride doubles) = no accuracy loss, update 3.4 ms p50 / 22.5 max serial, 1.9/15 parallel.
+Hoi! dataset (CVPR 2026, gripper @1 kHz + annotated axes; scratch dl_hoi/, hoi_*.py): handle direction 5-6 deg p50
+at 10 %; context-built set sim (ctx_sim.py): ~3 deg, true type 87-98 % at 10 %. RBO drawer tail = RBO-specific.
