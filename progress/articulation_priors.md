@@ -16,7 +16,8 @@ Autonomous loop (Luca 11-30): target 10 Hz, accuracy first, speed argued for a d
 Live log artifact https://claude.ai/artifact/WkqDey6Yrxc4XT38LyrtPm (scratchpad online_estimation.html).
 Discarded (measured): GLS whitening, capped/reseeded/cold-checked warm steps, hysteresis and
 orientation-down-weighted selection. Adopted: warm refit; belief replaces its vague match in a set of
-both kinds; belief credited with its prior normalization (constant 100 balances right vs wrong belief).
+both kinds, chosen by plain summed cost (crediting the tight belief: discarded on 413 motions).
 Compiled warm update (scratch fastrefine.py, numba, MAP too): identical estimates, 9-12x faster.
 Early drawer confusion = real handle tilt (3.75 deg at 10 %), not selection.
-Next: online_fast.py results (413 motions, pose thinning x1/2/3/5, both belief modes).
+Every 3rd pose: same accuracy, set update ~10 ms p50 / 30 ms p90 (online_fast.py, 413 motions).
+Next: cheap first update (prior_start + compiled refine); drawer tail (real early tilt).
