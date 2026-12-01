@@ -380,11 +380,11 @@ $$
 \hat{P}_i = e^{[S]\,\theta_i}\,P_0,
 $$
 
-where $e^{[S]\,\theta}$ is the displacement by the position $\theta$ along $S$. The displacement and its
-inverse, the logarithm, are those of
-[`scipy.spatial.transform.RigidTransform`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.transform.RigidTransform.html),
-`from_exp_coords` and `as_exp_coords`, which compute the same exponential as
-`ScrewAxis.to_displacement`.
+where $e^{[S]\,\theta}$ is the displacement by the position $\theta$ along $S$, the same exponential as
+`ScrewAxis.to_displacement` and as `from_exp_coords` of
+[`scipy.spatial.transform.RigidTransform`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.transform.RigidTransform.html).
+The refinement computes it, the logarithm and all derivatives in functions compiled with
+[numba](https://numba.pydata.org/).
 
 - **The first guess** comes from pairs of observations, as {cite:t}`sturm2011probabilistic` start from
   minimal sets of observations. The displacement from observation $i$ to a later one $j$ is a move by
@@ -407,7 +407,8 @@ inverse, the logarithm, are those of
   its own, so that it takes time linear in the number of observations.
 - **Several starts.** Recorded motions with many outliers can have several minima, and the best first
   guess does not always lead to the lowest. The fit refines the three best guesses for ten steps each
-  and goes on with the one that is then lowest.
+  and goes on with the one that is then lowest, for at most 1,000 steps: a long motion that a screw
+  explains poorly can take hundreds.
 - **The scale.** Scaling $S$ and dividing the positions by the same factor does not change the
   predicted poses, and neither does moving $P_0$ along $S$ while shifting every position back. The
   refinement leaves every position free and, after each step, expresses the motion again with the

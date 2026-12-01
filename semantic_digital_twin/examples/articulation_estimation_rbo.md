@@ -1,8 +1,8 @@
 # Estimating connections from recorded motions
 
 The [screw motion fit](articulation_estimation.md) recovers the axis of a real joint, recorded by
-motion capture, to a median of 1.35° in direction and 2.25 mm in position for hinges, and 1.41° in
-direction for slides. With a tenth of the motion seen, its median error is 10.9° for hinges and 18.9°
+motion capture, to a median of 1.32° in direction and 2.15 mm in position for hinges, and 1.40° in
+direction for slides. With a tenth of the motion seen, its median error is 10.8° for hinges and 17.0°
 for slides. This page describes the experiment behind these numbers, how to run it, and the other
 estimators measured on the same recordings.
 
@@ -57,10 +57,10 @@ a simulated door with 2 mrad of orientation noise the estimate was 1.15 mrad.
 
 | Joint kind | Motions | Objects | Direction, median [90th percentile] | Axis distance | Pitch |
 | --- | --- | --- | --- | --- | --- |
-| Revolute | 275 | 11 | 1.35° [4.91°] | 2.25 mm [10.4 mm] | 0.56 mm/rad |
-| Prismatic | 138 | 5 | 1.41° [3.77°] | | |
+| Revolute | 275 | 11 | 1.32° [5.06°] | 2.15 mm [11.1 mm] | 0.53 mm/rad |
+| Prismatic | 138 | 5 | 1.40° [3.75°] | | |
 
-Six revolute and five prismatic motions are more than 10° off their reference. The prismatic ones are
+Five revolute and five prismatic motions are more than 10° off their reference. The prismatic ones are
 slides that the fit describes as a tight turn, up to 8,565° per meter, which is a question of which
 kind of joint the motion is rather than of its axis.
 
@@ -75,15 +75,15 @@ The error by object, as a median and the largest:
 | microwave | revolute | 24 | 1.21° | 7.5° |
 | rubikscube | revolute | 26 | 1.24° | 5.0° |
 | laptop | revolute | 24 | 1.30° | 4.8° |
-| tripod | revolute | 18 | 1.43° | 7.8° |
-| book | revolute | 20 | 3.14° | 52.1° |
+| tripod | revolute | 18 | 1.48° | 7.7° |
+| book | revolute | 20 | 1.99° | 5.0° |
 | pliers | revolute | 25 | 3.45° | 12.7° |
-| foldingrule | revolute | 49 | 3.72° | 77.1° |
+| foldingrule | revolute | 49 | 3.82° | 77.2° |
 | tripod | prismatic | 9 | 0.70° | 2.4° |
 | clamp | prismatic | 24 | 0.88° | 5.3° |
-| ikeasmall | prismatic | 46 | 1.19° | 71.1° |
-| cabinet | prismatic | 47 | 2.15° | 78.6° |
-| ikea | prismatic | 12 | 2.88° | 34.0° |
+| ikeasmall | prismatic | 46 | 1.19° | 71.2° |
+| cabinet | prismatic | 47 | 2.17° | 78.6° |
+| ikea | prismatic | 12 | 2.84° | 34.1° |
 
 ### Early estimates
 
@@ -95,14 +95,14 @@ revolutions away, does not count.
 
 | Share of the excursion | Revolute direction, median [90th percentile] | Prismatic direction |
 | --- | --- | --- |
-| 10 % | 10.9° [79.6°] | 18.9° [82.8°] |
-| 25 % | 4.3° [35.7°] | 4.5° [75.0°] |
-| 50 % | 2.5° [10.0°] | 2.6° [64.9°] |
-| all | 1.35° [4.91°] | 1.41° [3.77°] |
+| 10 % | 10.8° [79.9°] | 17.0° [82.8°] |
+| 25 % | 4.2° [34.0°] | 4.4° [75.0°] |
+| 50 % | 2.5° [9.9°] | 2.6° [64.9°] |
+| all | 1.32° [5.06°] | 1.40° [3.75°] |
 
 ### Time
 
-A fit took a median of 1.2 s, and 18.8 s for the longest motion, 6,911 observations, with six fits
+A fit took a median of 0.33 s and at most 15.5 s, for a motion of 5,631 observations, with six fits
 running at once on a 12-core machine.
 
 ## Running it
@@ -137,18 +137,36 @@ position per observation. Seven slow recordings of the microwave, from 183 to 2,
 | `least_squares` with `method="dogbox"` | 0.2–4.4 s | stops early: cost up to 0.7 % above |
 | the structured Levenberg–Marquardt solver, finite differences | 0.1–12 s, two of the seven at its limit of 200 steps | axes within about $10^{-4}$ |
 | the same, with all positions free | 0.2–2.4 s | the same axes, 21–32 steps |
-| the same, with exact derivatives (the fit above) | 0.1–0.9 s | the same axes |
+| the same, with exact derivatives, compiled with numba (the fit above) | 0.03–0.27 s | the cost of `least_squares` to $10^{-8}$ on the first 600 observations of all 25 microwave motions |
 
 Pinning the first and the last position, as the earlier fit did to fix the scale of the screw axis
 and where position zero lies, ties both to two observations. When those are outliers, the solver
 crept along the nearly flat direction this leaves for 160 of its 200 steps while the axis no longer
 changed.
 
-On 354 motions of 10 objects, each cut to its first 600 observations, the fit above reaches the
-same cost as `least_squares` to 0.01 % on 339, a cost up to 0.29 % lower on 12 and a cost 1.1–1.6 %
-higher on 3. It took a median of 0.56 s and at most 2.16 s, against 1.21 s and 177 s. Starting from
-the best initial guess alone, 5 of those motions ended in a minimum with a cost 25–75 % higher;
-refining the three best guesses for ten steps each and going on with the lowest brought four of them to the same cost as `least_squares`, and the fifth to 1.4 % above it.
+On 355 motions of 10 objects, each cut to its first 600 observations, the fit above reaches the
+same cost as `least_squares` to 0.01 % on 339, a cost up to 0.39 % lower on 14 and a cost 1.1–1.5 %
+higher on 2. It took a median of 0.20 s and at most 0.62 s, against 1.22 s and 1,192 s. Starting from
+the best initial guess alone, 5 of those motions ended in a minimum with a cost 1.1–6.7 % higher;
+refining the three best guesses for ten steps each and going on with the lowest brought four of them
+to the same cost as `least_squares`, and the fifth to 1.1 % above it.
+
+### The step limit
+
+The fit goes on with the lowest start for at most a number of steps, whether or not it has converged.
+A long motion that a screw explains poorly, such as the second joint of the folding rule, can need
+hundreds. All 413 motions, with six fits running at once on a 12-core machine:
+
+| Step limit | Revolute direction, median [90th percentile] | Axis distance | Prismatic direction | Prismatic direction at 10 % | Time per fit, median and largest |
+| --- | --- | --- | --- | --- | --- |
+| 100 | 1.31° [5.18°] | 2.26 mm [10.4 mm] | 1.41° [3.77°] | 18.9° | 0.38 s, 4.8 s |
+| 1,000 (the fit above) | 1.32° [5.06°] | 2.15 mm [11.1 mm] | 1.40° [3.75°] | 17.0° | 0.33 s, 15.5 s |
+| 10,000 | 1.32° [5.06°] | 2.15 mm [11.1 mm] | 1.38° [3.75°] | 17.0° | 0.34 s, 61.1 s |
+
+From 100 to 1,000 steps, 38 motions change by more than 0.1°, 27 of them towards the reference: a
+book's hinge from 54.0° to 3.5° off, two recordings of the folding rule by about 16°, one closer and
+one farther, and the others by 0.1–2.4°. From 1,000 to 10,000 steps one motion changes by more than
+0.1°, by 0.9°.
 
 ### Loss functions
 

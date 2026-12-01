@@ -1,18 +1,18 @@
 """
-The refinement of a motion along a screw axis by robust least squares: damped Gauss-
-Newton steps that solve for the shared pose and screw axis first and then for each
-position on its own.
+The robust least squares refinement of a screw motion: damped Gauss-Newton steps that
+solve for the shared pose and screw axis first and then for each position on its own.
 """
 
 from __future__ import annotations
 
 # %% Imports
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
 from typing_extensions import TYPE_CHECKING
 
+from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
@@ -43,14 +43,14 @@ class SoftL1Loss:
         :param errors: The errors.
         :return: The cost of each.
         """
-        return self.scale**2 * (np.sqrt(1 + (errors / self.scale) ** 2) - 1)
+        return screw_motion_least_squares.soft_l1_cost(errors, self.scale)
 
     def slopes(self, *, errors: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         r"""
         :param errors: The errors.
         :return: The derivative :math:`c'(r) = r / \sqrt{1 + (r / s)^2}` at each.
         """
-        return errors / np.sqrt(1 + (errors / self.scale) ** 2)
+        return screw_motion_least_squares.soft_l1_slope(errors, self.scale)
 
     def curvatures(self, *, errors: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         r"""
@@ -58,80 +58,15 @@ class SoftL1Loss:
         :return: The second derivative :math:`c''(r) = (1 + (r / s)^2)^{-3/2}` at each,
             always positive.
         """
-        return (1 + (errors / self.scale) ** 2) ** -1.5
+        return screw_motion_least_squares.soft_l1_curvature(errors, self.scale)
 
 
-# %% Linearized errors
-@dataclass(kw_only=True)
-class LinearizedPoseErrors:
-    """
-    The standardized errors of each observation and their derivatives, see
-    :meth:`ScrewMotionParameters.linearized_errors`.
-    """
-
-    errors: npt.NDArray[np.float64]
-    """
-    The position and then the orientation errors of each observation, shape (n, 6).
-    """
-
-    reference_pose_jacobians: npt.NDArray[np.float64]
-    """
-    The derivatives of each observation's errors by a twist that moves the pose at
-    position zero in the parent frame, shape (n, 6, 6).
-    """
-
-    position_jacobians: npt.NDArray[np.float64]
-    """
-    The derivatives of each observation's errors by its own position, shape (n, 6).
-    """
-
-    screw_axis_jacobians: npt.NDArray[np.float64]
-    """
-    The derivatives of each observation's errors by the screw axis entries, shape (n, 6,
-    6).
-    """
-
-    @property
-    def shared_jacobians(self) -> npt.NDArray[np.float64]:
-        """
-        The derivatives by the twist of the pose at position zero and then by the screw
-        axis entries, the twelve numbers every observation depends on, shape (n, 6, 12).
-        """
-        return np.concatenate(
-            [self.reference_pose_jacobians, self.screw_axis_jacobians], axis=2
-        )
-
-
-# %% Steps
-@dataclass(kw_only=True)
-class ScrewMotionStep:
-    """
-    A change of :class:`ScrewMotionParameters`, see
-    :meth:`ScrewMotionParameters.copy_with_step`.
-    """
-
-    reference_pose_twist: npt.NDArray[np.float64]
-    """
-    The exponential coordinates of the move of the pose at position zero, applied in the
-    parent frame.
-    """
-
-    position_changes: npt.NDArray[np.float64]
-    """
-    The change of the position at each observation.
-    """
-
-    screw_axis_change: npt.NDArray[np.float64]
-    """
-    The change of the six screw axis entries.
-    """
-
-
+# %% The Gauss-Newton equations
 @dataclass(kw_only=True)
 class NormalEquations:
     r"""
-    The Gauss-Newton equations of a step, in blocks: the twelve shared numbers :math:`a`
-    and the positions :math:`p`, of which each error depends on one only.
+    The Gauss-Newton equations of the summed loss, in blocks: the twelve shared numbers
+    :math:`a` and the positions :math:`p`, of which each error depends on one only.
 
     .. math::
         \begin{bmatrix} H_{aa} & H_{ap} \\ H_{ap}^T & H_{pp} \end{bmatrix}
@@ -166,83 +101,53 @@ class NormalEquations:
     :math:`g_p`, shape (n,).
     """
 
-    @classmethod
-    def from_linearized_errors(
-        cls, *, linearized_errors: LinearizedPoseErrors, loss: SoftL1Loss
-    ) -> NormalEquations:
-        """
-        :param linearized_errors: The errors and their derivatives.
-        :param loss: The loss of the errors.
-        :return: The equations of the Gauss-Newton step of the summed loss, with the
-            loss's second derivative weighting each error.
-        """
-        shared_jacobians = linearized_errors.shared_jacobians
-        position_jacobians = linearized_errors.position_jacobians
-        curvatures = loss.curvatures(errors=linearized_errors.errors)
-        slopes = loss.slopes(errors=linearized_errors.errors)
-        stacked_jacobians = shared_jacobians.reshape(-1, 12)
-        return cls(
-            shared_hessian=stacked_jacobians.T
-            @ (curvatures.reshape(-1, 1) * stacked_jacobians),
-            shared_gradient=stacked_jacobians.T @ slopes.ravel(),
-            position_hessians=np.sum(curvatures * position_jacobians**2, axis=1),
-            coupling=np.sum(
-                shared_jacobians * (curvatures * position_jacobians)[:, :, None], axis=1
-            ).T,
-            position_gradients=np.sum(slopes * position_jacobians, axis=1),
-        )
 
-    def damped_step(self, *, damping: float) -> ScrewMotionStep:
-        r"""
-        :param damping: Marquardt's factor :math:`\lambda`, which adds :math:`\lambda`
-            times the diagonal of the equations to it.
-        :return: The solution, through the Schur complement: the twelve shared numbers
-            first, then each position from them.
+# %% Linearized errors
+@dataclass(kw_only=True)
+class LinearizedPoseErrors:
+    """
+    The standardized errors of each observation and their derivatives, see
+    :meth:`ScrewMotionParameters.linearized_errors`.
+    """
+
+    errors: npt.NDArray[np.float64]
+    """
+    The position and then the orientation errors of each observation, shape (n, 6).
+    """
+
+    shared_jacobians: npt.NDArray[np.float64]
+    """
+    The derivatives of each observation's errors by the twist that moves the pose at
+    position zero in the parent frame and then by the screw axis entries, the twelve
+    numbers every observation depends on, shape (n, 6, 12).
+    """
+
+    position_jacobians: npt.NDArray[np.float64]
+    """
+    The derivatives of each observation's errors by its own position, shape (n, 6).
+    """
+
+    normal_equations: NormalEquations
+    """
+    The Gauss-Newton equations of the summed loss of these errors.
+    """
+
+    @property
+    def reference_pose_jacobians(self) -> npt.NDArray[np.float64]:
         """
-        position_hessians = self.position_hessians * (1 + damping)
-        reduced_hessian = (
-            self.shared_hessian
-            + damping * np.diag(np.diag(self.shared_hessian))
-            - (self.coupling / position_hessians) @ self.coupling.T
-        )
-        shared_change = np.linalg.solve(
-            reduced_hessian,
-            self.coupling @ (self.position_gradients / position_hessians)
-            - self.shared_gradient,
-        )
-        return ScrewMotionStep(
-            reference_pose_twist=shared_change[:6],
-            position_changes=-(
-                self.position_gradients + self.coupling.T @ shared_change
-            )
-            / position_hessians,
-            screw_axis_change=shared_change[6:],
-        )
+        The derivatives by the twist of the pose at position zero, shape (n, 6, 6).
+        """
+        return self.shared_jacobians[:, :, :6]
+
+    @property
+    def screw_axis_jacobians(self) -> npt.NDArray[np.float64]:
+        """
+        The derivatives by the screw axis entries, shape (n, 6, 6).
+        """
+        return self.shared_jacobians[:, :, 6:]
 
 
 # %% The refinement
-@dataclass(kw_only=True)
-class RefinementIterate:
-    """
-    Where the refinement stands after a step.
-    """
-
-    parameters: ScrewMotionParameters
-    """
-    The current motion.
-    """
-
-    cost: float
-    """
-    Its summed loss.
-    """
-
-    damping: float
-    """
-    The damping the next step starts from.
-    """
-
-
 @dataclass(kw_only=True)
 class ScrewMotionRefinement:
     """
@@ -278,7 +183,7 @@ class ScrewMotionRefinement:
     the lowest.
     """
 
-    maximum_iteration_count: int = 100
+    maximum_iteration_count: int = 1000
     """
     The most steps :meth:`refine_lowest` takes from the lowest start, whether or not it
     converged.
@@ -338,66 +243,45 @@ class ScrewMotionRefinement:
         """
         :param parameters: The motion to start from.
         :param iteration_count: The most steps to take.
-        :return: The motion at which the refinement stopped.
+        :return: The motion at which the refinement stopped, with the first position
+            zero, the last not negative and the screw axis entries, divided by
+            :attr:`ObservationNoise.exponential_coordinate_standard_deviations`, of
+            length one.
         """
-        parameters = parameters.copy_with_fixed_gauge(noise=self.noise)
-        iterate = RefinementIterate(
-            parameters=parameters,
-            cost=self.summed_loss(parameters=parameters),
-            damping=self.initial_damping,
+        reference, positions, screw_axis, _ = screw_motion_least_squares.refine(
+            self.observations.parent_T_child_stack,
+            parameters.reference_parent_T_child,
+            parameters.positions,
+            parameters.screw_axis_entries,
+            self.noise.position_standard_deviation,
+            self.noise.orientation_standard_deviation,
+            self.loss.scale,
+            iteration_count,
+            self.relative_cost_tolerance,
+            self.initial_damping,
+            self.damping_decrease,
+            self.damping_increase,
+            self.smallest_damping,
+            self.largest_damping,
         )
-        for _ in range(iteration_count):
-            next_iterate = self.next_iterate(iterate=iterate)
-            if next_iterate is None:
-                break
-            converged = (
-                iterate.cost - next_iterate.cost
-                < self.relative_cost_tolerance * next_iterate.cost
-            )
-            iterate = next_iterate
-            if converged:
-                break
-        return iterate.parameters
-
-    def next_iterate(self, *, iterate: RefinementIterate) -> RefinementIterate | None:
-        """
-        :param iterate: Where the refinement stands.
-        :return: Where the first step that lowers the cost leads, raising the damping
-            until one does, or None if none does up to :attr:`largest_damping`.
-        """
-        equations = NormalEquations.from_linearized_errors(
-            linearized_errors=iterate.parameters.linearized_errors(
-                observations=self.observations, noise=self.noise
-            ),
-            loss=self.loss,
+        return replace(
+            parameters,
+            reference_parent_T_child=reference,
+            positions=positions,
+            screw_axis_entries=screw_axis,
         )
-        damping = iterate.damping
-        while damping <= self.largest_damping:
-            candidate = iterate.parameters.copy_with_step(
-                step=equations.damped_step(damping=damping)
-            )
-            cost = self.summed_loss(parameters=candidate)
-            if cost < iterate.cost:
-                return RefinementIterate(
-                    parameters=candidate.copy_with_fixed_gauge(noise=self.noise),
-                    cost=cost,
-                    damping=max(damping / self.damping_decrease, self.smallest_damping),
-                )
-            damping *= self.damping_increase
-        return None
 
     def summed_loss(self, *, parameters: ScrewMotionParameters) -> float:
         """
         :param parameters: A motion.
         :return: The summed loss of its standardized errors.
         """
-        return float(
-            np.sum(
-                self.loss.costs(
-                    errors=self.noise.standardized_pose_errors(
-                        observed_stack=self.observations.parent_T_child_stack,
-                        predicted_stack=parameters.predicted_parent_T_child_stack,
-                    )
-                )
-            )
+        return screw_motion_least_squares.summed_cost(
+            self.observations.parent_T_child_stack,
+            parameters.reference_parent_T_child,
+            parameters.positions,
+            parameters.screw_axis_entries,
+            self.noise.position_standard_deviation,
+            self.noise.orientation_standard_deviation,
+            self.loss.scale,
         )
