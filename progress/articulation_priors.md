@@ -27,3 +27,7 @@ Hoi! dataset (CVPR 2026, gripper @1 kHz + annotated axes; scratch dl_hoi/, hoi_*
 at 10 %; context-built set sim (ctx_sim.py): ~3 deg, true type 87-98 % at 10 %. RBO drawer tail = RBO-specific.
 Re-checked on Hoi!: selection rule, thin 3, budget hold. Adopted fixed noise per sensor (oracle full-fit noise was
 unrealistic; costs little). Discarded: online noise, swivel-axis rotation down-weighting (fastrefine_aniso.py).
+12-01: method moved into the library (uncommitted): screw_motion_least_squares.py (numba), priors.py, hypotheses.py;
+numpy refinement steps + lie_group_derivatives.py deleted (Vector3Stack -> uncertainty.py); numba in pyproject.
+Same choice as scratch in 772/772 updates; 96 tests pass (--noconftest: conftest ORM import fails locally).
+Backup of the pre-transfer step-1 files: scratchpad library_backup_before_transfer/. Next: Luca reviews, commits.
