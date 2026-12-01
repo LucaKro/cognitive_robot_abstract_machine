@@ -47,6 +47,9 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    UncertaintyCalibration,
+)
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import ScrewAxisConnection
@@ -368,6 +371,41 @@ since turning the frame about the axis does not change the motion, so this place
 The positions the fit observed are not limits of the connection: the door may well open further than it
 was seen to.
 
+## How sure the fit is
+
+A robot that acts on a fit while the part still moves, or that combines it with what it already
+believes about the part, needs to know how far the fit may be off. `axis_line_estimate` states the
+fit in the quantities that describe a hinge or a screw, whatever the scale of the screw axis: the axis's
+direction, its point closest to the child's origin at position zero, and its pitch, the advance per
+radian, with their covariance. `sliding_direction_estimate` does the same for the direction the child's
+origin slides in:
+
+```{code-cell} ipython3
+door_line = door_fit.axis_line_estimate(
+    calibration=UncertaintyCalibration.axis_line_on_motion_capture()
+)
+door_spreads = np.sqrt(np.diag(door_line.covariance_matrix))
+print("direction:", door_line.direction.round(3))
+print("direction spread in degrees:", np.degrees(np.linalg.norm(door_spreads[:3])).round(2))
+print("axis point:", door_line.point.round(3))
+print("axis point spread in mm:", (1000 * np.linalg.norm(door_spreads[3:6])).round(2))
+print("pitch spread in mm per radian:", (1000 * door_spreads[6]).round(2))
+```
+
+The spread of the direction and of the point is across the axis only: along it, the direction is a unit
+vector and the point is the one closest to the child.
+
+The covariance starts from the spread the observations' errors leave, through the derivatives of the
+fit. Two things widen it:
+- **Errors correlated in time.** A tracker's errors drift rather than jump, so consecutive observations
+  carry less than independent ones. The covariance grows by $(1 + \phi) / (1 - \phi)$, with $\phi$ the
+  correlation of each error with the one before.
+- **The calibration.** A real joint is not an exact screw: a hinge has play, and the parts flex. An
+  `UncertaintyCalibration` multiplies the covariance by a factor and adds a spread that does not shrink
+  with more observations. `axis_line_on_motion_capture` and `sliding_direction_on_motion_capture` were
+  measured on [recorded motions](articulation_estimation_rbo.md);
+  `UncertaintyCalibration.uncalibrated()` keeps the covariance as the observations alone give it.
+
 [Estimating connections from recorded motions](articulation_estimation_rbo.md) measures how well the
 fit recovers real joints recorded by motion capture, and compares it with other estimators.
 
@@ -417,6 +455,13 @@ The refinement computes it, the logarithm and all derivatives in functions compi
   At the end the screw axis is normalized as {cite:t}`lynch2017modern` define it, the rotation part a
   unit vector if the child turns and the translation part otherwise, which makes the positions radians
   or meters.
+- **The uncertainty** of the twelve shared numbers is the sandwich
+  $H^{+} \big(\sum_i s_i s_i^T\big) H^{+}$ of [M-estimators](https://en.wikipedia.org/wiki/M-estimator),
+  with $H$ the equations of the shared numbers once each position is solved for, $H^{+}$ its inverse
+  apart from the two changes above that change no prediction, and $s_i$ the gradient of observation
+  $i$'s loss. Unlike $H^{+}$ alone, it holds when the noise is not the one the fit was told. With $n$
+  observations and the ten shared numbers that change a prediction, it is multiplied by $n / (n - 10)$,
+  since the errors come out smaller than the noise where the fit adapted to them.
 
 ```{note}
 The angle of a rotation is only known up to whole revolutions, so consecutive observations have to be
@@ -460,6 +505,9 @@ assert np.allclose(
     cabinet_world.compute_forward_kinematics_np(root=cabinet, tip=door),
     door_fit.predicted_parent_T_child_stack[-1],
 )
+assert np.allclose(door_line.direction, [0, 0, 1], atol=0.02)
+assert 0 < np.degrees(np.linalg.norm(door_spreads[:3])) < 5
+assert np.linalg.norm(door_line.point[:2] - [0.3, -0.4]) < 0.01
 ```
 
 ## References

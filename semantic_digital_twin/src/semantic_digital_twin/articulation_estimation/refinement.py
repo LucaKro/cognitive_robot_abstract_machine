@@ -101,6 +101,22 @@ class NormalEquations:
     :math:`g_p`, shape (n,).
     """
 
+    @property
+    def reduced_hessian(self) -> npt.NDArray[np.float64]:
+        r"""
+        The Schur complement :math:`H_{aa} - H_{ap} H_{pp}^{-1} H_{ap}^T`, shape (12, 12):
+        the equations of the shared numbers with each position solved for.
+        """
+        eliminated_hessian = np.empty((12, 12))
+        screw_motion_least_squares.eliminate_positions(
+            self.coupling,
+            self.position_hessians,
+            self.position_gradients,
+            eliminated_hessian,
+            np.empty(12),
+        )
+        return self.shared_hessian - eliminated_hessian
+
 
 # %% Linearized errors
 @dataclass(kw_only=True)

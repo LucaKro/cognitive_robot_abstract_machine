@@ -234,6 +234,18 @@ def summed_soft_l1_cost(errors: npt.NDArray[np.float64], scale: float) -> float:
     return total
 
 
+@njit(cache=True)
+def correlation_time(errors: npt.NDArray[np.float64]) -> float:
+    r"""
+    :return: :math:`(1 + \phi) / (1 - \phi)` for the correlation :math:`\phi` at lag one
+        of the errors, shape (n, 6), over all six entries; one when they are not
+        positively correlated.
+    """
+    centered = errors - np.sum(errors, axis=0) / errors.shape[0]
+    correlation = np.sum(centered[1:] * centered[:-1]) / np.sum(centered * centered)
+    return max((1 + correlation) / (1 - correlation), 1.0)
+
+
 # %% Predicted poses and their errors
 @njit(cache=True)
 def predict_errors(

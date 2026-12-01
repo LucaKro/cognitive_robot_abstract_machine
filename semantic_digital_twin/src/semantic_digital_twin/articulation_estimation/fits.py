@@ -30,6 +30,12 @@ from semantic_digital_twin.articulation_estimation.refinement import (
     ScrewMotionRefinement,
     SoftL1Loss,
 )
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    AxisLineEstimate,
+    SharedParameterCovariance,
+    SlidingDirectionEstimate,
+    UncertaintyCalibration,
+)
 from semantic_digital_twin.world_description.connections import ScrewAxisConnection
 
 if TYPE_CHECKING:
@@ -446,6 +452,56 @@ class ScrewMotionFit:
             positions=self.positions,
             screw_axis_entries=self.screw_axis.to_np(),
         ).predicted_parent_T_child_stack
+
+    @property
+    def shared_parameter_covariance(self) -> SharedParameterCovariance:
+        """
+        The covariance of the fit's pose at position zero and screw axis, see
+        :class:`SharedParameterCovariance`.
+        """
+        loss = SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold)
+        return SharedParameterCovariance(
+            linearized_errors=ScrewMotionParameters(
+                reference_parent_T_child=self.reference_parent_T_child,
+                positions=self.positions,
+                screw_axis_entries=self.screw_axis.to_np(),
+            ).linearized_errors(
+                observations=self.observations, noise=self.noise, loss=loss
+            ),
+            loss=loss,
+            screw_axis_entries=self.screw_axis.to_np(),
+        )
+
+    def axis_line_estimate(
+        self, *, calibration: UncertaintyCalibration
+    ) -> AxisLineEstimate:
+        """
+        :param calibration: How much more the fit errs than its covariance predicts.
+        :return: The line the fit turns the child about, stated next to the child's
+            origin at position zero, with its uncertainty. Meaningful only for a fit
+            that turns.
+        """
+        return AxisLineEstimate.from_screw_axis(
+            screw_axis_entries=self.screw_axis.to_np(),
+            screw_axis_covariance=self.shared_parameter_covariance.screw_axis_covariance_matrix,
+            reference_point=self.reference_parent_T_child[:3, 3],
+            calibration=calibration,
+        )
+
+    def sliding_direction_estimate(
+        self, *, calibration: UncertaintyCalibration
+    ) -> SlidingDirectionEstimate:
+        """
+        :param calibration: How much more the fit errs than its covariance predicts.
+        :return: The direction the fit moves the child's origin at position zero in,
+            with its uncertainty.
+        """
+        return SlidingDirectionEstimate.from_screw_axis(
+            screw_axis_entries=self.screw_axis.to_np(),
+            screw_axis_covariance=self.shared_parameter_covariance.screw_axis_covariance_matrix,
+            child_point=self.reference_parent_T_child[:3, 3],
+            calibration=calibration,
+        )
 
     @property
     def standardized_errors(self) -> npt.NDArray[np.float64]:

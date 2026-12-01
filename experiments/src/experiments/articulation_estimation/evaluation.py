@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
+from scipy.linalg import block_diag
 from typing_extensions import Self
 
 from experiments.articulation_estimation.dataset import JointKind, JointMotion
@@ -22,6 +23,11 @@ from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
+)
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    AxisLineEstimate,
+    SlidingDirectionEstimate,
+    UncertaintyCalibration,
 )
 
 
@@ -222,6 +228,198 @@ class AxisErrors:
         )
 
 
+# %% uncertainty
+
+
+def tangent_basis(*, direction: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """
+    :param direction: A unit vector.
+    :return: Two orthonormal vectors perpendicular to it, as the rows of shape (2, 3).
+    """
+    helper = np.eye(3)[np.argmin(np.abs(direction))]
+    first = np.cross(direction, helper)
+    first /= np.linalg.norm(first)
+    return np.stack([first, np.cross(direction, first)])
+
+
+def floor_standard_deviations(
+    *, kind: JointKind, calibration: UncertaintyCalibration
+) -> npt.NDArray[np.float64]:
+    """
+    :return: The floor of each of :attr:`UncertaintyErrors.errors` for ``kind``.
+    """
+    floors = [calibration.direction_floor] * 2
+    if kind == JointKind.REVOLUTE:
+        floors += [calibration.line_floor] * 2 + [calibration.pitch_floor]
+    return np.array(floors)
+
+
+@dataclass(kw_only=True)
+class UncertaintyErrors:
+    """
+    How far a fit lies from the reference in the quantities a prior states, with the
+    covariances that the fit and the reference predict for that, before calibration.
+    """
+
+    kind: JointKind
+    """
+    The kind of joint, which decides the quantities.
+    """
+
+    errors: list[float]
+    """
+    For a revolute joint, the direction's error across the reference's direction (2),
+    the axis line's offset next to the child across it (2, in m) and the pitch's error
+    (in m/rad). For a prismatic joint, the sliding direction's error across it (2).
+    """
+
+    fit_covariance: list[list[float]]
+    """
+    The covariance of :attr:`errors` that the fit predicts, uncalibrated.
+    """
+
+    reference_covariance: list[list[float]]
+    """
+    The covariance of the reference, the mean of :attr:`reference_fit_count` fits, as
+    those fits predict it, uncalibrated.
+    """
+
+    reference_fit_count: int
+    """
+    The number of fits the reference combines.
+    """
+
+    @classmethod
+    def between(
+        cls,
+        *,
+        screw_axis_entries: npt.NDArray[np.float64],
+        screw_axis_covariance: npt.NDArray[np.float64],
+        reference: JointAxis,
+        reference_fits: list[FullFit],
+        child_position: npt.NDArray[np.float64],
+    ) -> Self:
+        """
+        :param screw_axis_entries: The fitted screw axis.
+        :param screw_axis_covariance: Its covariance.
+        :param reference: The axis combined from ``reference_fits``.
+        :param reference_fits: The fits the reference combines.
+        :param child_position: Where the child part is, in the parent's frame.
+        """
+        errors, fit_covariance = cls.projected(
+            screw_axis_entries=screw_axis_entries,
+            screw_axis_covariance=screw_axis_covariance,
+            reference=reference,
+            child_position=child_position,
+        )
+        reference_covariances = [
+            cls.projected(
+                screw_axis_entries=fit.screw_axis_entries,
+                screw_axis_covariance=fit.screw_axis_covariance,
+                reference=reference,
+                child_position=child_position,
+            )[1]
+            for fit in reference_fits
+        ]
+        return cls(
+            kind=reference.kind,
+            errors=errors.tolist(),
+            fit_covariance=fit_covariance.tolist(),
+            reference_covariance=(
+                np.sum(reference_covariances, axis=0) / len(reference_fits) ** 2
+            ).tolist(),
+            reference_fit_count=len(reference_fits),
+        )
+
+    @classmethod
+    def projected(
+        cls,
+        *,
+        screw_axis_entries: npt.NDArray[np.float64],
+        screw_axis_covariance: npt.NDArray[np.float64],
+        reference: JointAxis,
+        child_position: npt.NDArray[np.float64],
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        """
+        :return: The errors of the screw axis against ``reference`` as in
+            :attr:`errors`, and their uncalibrated covariance.
+        """
+        basis = tangent_basis(direction=reference.direction)
+        uncalibrated = UncertaintyCalibration.uncalibrated()
+        if reference.kind == JointKind.PRISMATIC:
+            sliding = SlidingDirectionEstimate.from_screw_axis(
+                screw_axis_entries=screw_axis_entries,
+                screw_axis_covariance=screw_axis_covariance,
+                child_point=child_position,
+                calibration=uncalibrated,
+            )
+            sign = 1.0 if sliding.direction @ reference.direction >= 0 else -1.0
+            return (
+                basis @ (sign * sliding.direction),
+                basis @ sliding.covariance_matrix @ basis.T,
+            )
+        line = AxisLineEstimate.from_screw_axis(
+            screw_axis_entries=screw_axis_entries,
+            screw_axis_covariance=screw_axis_covariance,
+            reference_point=child_position,
+            calibration=uncalibrated,
+        )
+        sign = 1.0 if line.direction @ reference.direction >= 0 else -1.0
+        reference_point = reference.point + reference.direction * (
+            (child_position - reference.point) @ reference.direction
+        )
+        projection = block_diag(basis, basis, np.eye(1))
+        return (
+            np.concatenate(
+                [
+                    basis @ (sign * line.direction),
+                    basis @ (line.point - reference_point),
+                    [line.pitch - reference.pitch],
+                ]
+            ),
+            projection @ line.covariance_matrix @ projection.T,
+        )
+
+    def calibrated_covariance(
+        self, *, calibration: UncertaintyCalibration
+    ) -> npt.NDArray[np.float64]:
+        """
+        :return: The covariance of :attr:`errors` with ``calibration`` applied to the fit
+            and to each fit the reference combines.
+        """
+        floors = floor_standard_deviations(kind=self.kind, calibration=calibration)
+        block_sizes = [2] if self.kind == JointKind.PRISMATIC else [2, 2, 1]
+        return calibration.shrunk_across_blocks(
+            covariance=calibration.covariance_factor
+            * (np.array(self.fit_covariance) + np.array(self.reference_covariance)),
+            block_sizes=block_sizes,
+        ) + (1 + 1 / self.reference_fit_count) * np.diag(np.square(floors))
+
+    def normalized_error(self, *, calibration: UncertaintyCalibration) -> float:
+        """
+        :return: The squared Mahalanobis length of :attr:`errors`, which for a calibrated
+            fit follows a chi-squared distribution with as many degrees of freedom as
+            there are errors.
+        """
+        errors = np.array(self.errors)
+        return float(
+            errors
+            @ np.linalg.solve(
+                self.calibrated_covariance(calibration=calibration), errors
+            )
+        )
+
+    def within_spread(
+        self, *, calibration: UncertaintyCalibration
+    ) -> npt.NDArray[np.bool_]:
+        """
+        :return: For each error, whether it lies within one standard deviation.
+        """
+        return np.abs(np.array(self.errors)) <= np.sqrt(
+            np.diag(self.calibrated_covariance(calibration=calibration))
+        )
+
+
 # %% fits of whole interactions
 
 
@@ -250,6 +448,12 @@ class FullFit:
     positions: npt.NDArray[np.float64]
     """
     The fitted position at each observation, see :attr:`ScrewMotionFit.positions`.
+    """
+
+    screw_axis_covariance: npt.NDArray[np.float64]
+    """
+    The covariance of :attr:`screw_axis_entries`, see
+    :attr:`SharedParameterCovariance.screw_axis_covariance_matrix`.
     """
 
     seconds: float
@@ -290,6 +494,7 @@ class FullFit:
             noise=noise,
             screw_axis_entries=fit.screw_axis.to_np(),
             positions=fit.positions,
+            screw_axis_covariance=fit.shared_parameter_covariance.screw_axis_covariance_matrix,
             seconds=seconds,
         )
 
@@ -375,6 +580,12 @@ class PartialFitResult:
     The errors against the fit of all the motion's observations.
     """
 
+    uncertainty_errors: UncertaintyErrors | None
+    """
+    The errors against the reference with their predicted covariances, or none when the
+    fit saw too few observations for an uncertainty.
+    """
+
     seconds: float
     """
     The time the fit took.
@@ -442,6 +653,11 @@ class JointMotionResult:
     The errors of the full fit against the reference made from the other interactions.
     """
 
+    full_fit_uncertainty_errors: UncertaintyErrors
+    """
+    The same errors with their predicted covariances.
+    """
+
     partial_fits: list[PartialFitResult] = field(default_factory=list)
     """
     The fits of the observations up to shares of the excursion.
@@ -496,6 +712,13 @@ class JointEvaluation:
                 target=reference,
                 child_position=child_position,
             ),
+            full_fit_uncertainty_errors=UncertaintyErrors.between(
+                screw_axis_entries=self.full_fit.screw_axis_entries,
+                screw_axis_covariance=self.full_fit.screw_axis_covariance,
+                reference=reference,
+                reference_fits=self.other_fits,
+                child_position=child_position,
+            ),
             partial_fits=[
                 self.partial_fit_result(
                     fraction=fraction,
@@ -532,6 +755,19 @@ class JointEvaluation:
         fit = ScrewMotionFit.fit(observations=observations, noise=self.full_fit.noise)
         seconds = time.perf_counter() - start
         entries = fit.screw_axis.to_np()
+        covariance = fit.shared_parameter_covariance
+        uncertainty_errors = None
+        if (
+            len(observations.parent_T_child_stack)
+            > covariance.observable_parameter_count
+        ):
+            uncertainty_errors = UncertaintyErrors.between(
+                screw_axis_entries=entries,
+                screw_axis_covariance=covariance.screw_axis_covariance_matrix,
+                reference=reference,
+                reference_fits=self.other_fits,
+                child_position=child_position,
+            )
         return PartialFitResult(
             excursion_fraction=fraction,
             observation_count=len(observations.parent_T_child_stack),
@@ -545,5 +781,6 @@ class JointEvaluation:
                 target=full_axis,
                 child_position=child_position,
             ),
+            uncertainty_errors=uncertainty_errors,
             seconds=seconds,
         )

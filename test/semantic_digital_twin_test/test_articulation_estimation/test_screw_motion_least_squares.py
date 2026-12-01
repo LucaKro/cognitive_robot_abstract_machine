@@ -1,6 +1,6 @@
 """
 Tests of the compiled arithmetic of the screw motion fit that the derivative tests of
-the refinement do not cover.
+the refinement and the correlation time tests of the uncertainty do not cover.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from numpy.testing import assert_allclose
 from scipy.spatial.transform import RigidTransform, Rotation
 
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
+from semantic_digital_twin.articulation_estimation.uncertainty import Vector3Stack
 
 # %% Fixtures
 angles = [0.0, 1e-4, 0.05, 0.5, 2.0, np.pi - 0.05, np.pi - 1e-7, np.pi]
@@ -30,12 +31,16 @@ def rotation_vector(*, angle: float) -> np.ndarray:
 # %% Small matrices
 def test_skew_symmetric_matrix_takes_the_cross_product():
     """
-    :math:`a^\\wedge x = a \\times x`.
+    :math:`a^\\wedge x = a \\times x`, compiled and stacked alike.
     """
     vector, other = np.array([0.3, -1.2, 2.0]), np.array([-0.7, 0.4, 1.1])
     compiled = np.empty((3, 3))
     screw_motion_least_squares.skew_symmetric_matrix(vector, compiled)
     assert_allclose(compiled @ other, np.cross(vector, other))
+    assert_allclose(
+        Vector3Stack(entries=vector).skew_symmetric_matrices @ other,
+        np.cross(vector, other),
+    )
 
 
 @pytest.mark.parametrize("angle", angles)
