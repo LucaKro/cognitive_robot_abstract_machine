@@ -19,7 +19,7 @@ from scipy.optimize import minimize
 from scipy.stats import chi2, norm
 from typing_extensions import Self
 
-from experiments.articulation_estimation.dataset import JointKind
+from experiments.articulation_estimation.rbo_dataset import JointKind
 from experiments.articulation_estimation.evaluation import (
     JointMotionResult,
     UncertaintyErrors,
