@@ -10,7 +10,7 @@ from typing_extensions import TypeVar, TYPE_CHECKING, Any
 
 from krrood.class_diagrams.class_diagram import WrappedClass
 from krrood.class_diagrams.wrapped_field import WrappedField
-from krrood.patterns.exceptions import (
+from krrood.formal_ontology.exceptions import (
     UnknownSemanticRelationshipField,
 )
 from semantic_digital_twin.exceptions import (

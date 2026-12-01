@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing_extensions import TYPE_CHECKING, Any
 
 from krrood.class_diagrams.class_diagram import WrappedClass
-from krrood.patterns.exceptions import (
+from krrood.formal_ontology.exceptions import (
     NoFieldAcceptsEntity,
     SeveralFieldsAcceptEntity,
     UnknownSemanticRelationshipField,
@@ -33,7 +33,8 @@ if TYPE_CHECKING:
 class IsSemanticRelationship(FieldMetadata):
     """
     Marks a field as holding entities its owner is related to by one kind of semantic
-    relationship.
+    relationship, a relation in the sense of an OWL object property
+    :cite:p:`w3c2012owl2`.
 
     Each kind of relationship is a subclass.
     """

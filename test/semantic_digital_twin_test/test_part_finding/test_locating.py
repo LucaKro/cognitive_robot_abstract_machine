@@ -15,7 +15,7 @@ import trimesh
 from numpy.typing import NDArray
 
 from krrood.adapters.json_serializer import from_json, to_json
-from krrood.patterns.exceptions import (
+from krrood.formal_ontology.exceptions import (
     UnknownSemanticRelationshipField,
 )
 from semantic_digital_twin.datastructures.camera_resolution import CameraResolution

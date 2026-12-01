@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from krrood.patterns.exceptions import (
+from krrood.formal_ontology.exceptions import (
     NoFieldAcceptsEntity,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (

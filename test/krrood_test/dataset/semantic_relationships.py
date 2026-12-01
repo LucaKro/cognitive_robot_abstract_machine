@@ -1,6 +1,7 @@
 """
 A document whose fields relate it to its components and to its authors by two kinds of
-semantic relationship, for the tests of :mod:`krrood.patterns.semantic_relationship`.
+semantic relationship, for the tests of
+:mod:`krrood.formal_ontology.semantic_relationship`.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from dataclasses import dataclass, field
 
 from typing_extensions import Any
 
-from krrood.patterns.semantic_relationship import (
+from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
     IsSemanticRelationship,
 )

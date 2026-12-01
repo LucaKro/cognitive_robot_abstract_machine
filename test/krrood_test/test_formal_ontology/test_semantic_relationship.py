@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from krrood.patterns.exceptions import (
+from krrood.formal_ontology.exceptions import (
     NoFieldAcceptsEntity,
     SeveralFieldsAcceptEntity,
     UnknownSemanticRelationshipField,

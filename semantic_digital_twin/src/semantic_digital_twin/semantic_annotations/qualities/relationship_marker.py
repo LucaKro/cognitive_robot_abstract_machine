@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from krrood.patterns.semantic_relationship import (
+from krrood.formal_ontology.semantic_relationship import (
     IsSemanticRelationship,
 )
 

@@ -13,7 +13,7 @@ from semantic_digital_twin.semantic_annotations.qualities.relationship_marker im
     IsQualityRelationship,
 )
 from semantic_digital_twin.semantic_annotations.qualities.quality import Quality
-from krrood.patterns.semantic_relationship import (
+from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
 )
 from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
