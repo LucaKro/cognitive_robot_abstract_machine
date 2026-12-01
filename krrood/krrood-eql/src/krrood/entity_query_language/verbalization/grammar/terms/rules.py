@@ -271,7 +271,7 @@ class LiteralRule(PhraseRule):
             data_field.name
             for data_field in fields(value)
             if (
-                grammar := GrammarMetadata.of_field(
+                grammar := GrammarMetadata.attached_to_field(
                     clazz=value, field_name=data_field.name
                 )
             )

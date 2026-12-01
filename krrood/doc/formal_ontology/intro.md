@@ -126,11 +126,17 @@ instead of description logic:
 - **Declared on the owner's class.** A field's type restricts what it may hold, as an
   `owl:allValuesFrom` restriction on the owner's class restricts the range of a property
   there. A single-valued field allows at most one entity, a list field any number.
-- **Closed world.** A field that holds nothing means the object is related to nothing by
-  it. OWL assumes an open world, where a missing statement leaves the relation unknown.
-- **One direction.** A relationship is stored only on its owner. Nothing keeps an inverse
-  relation, such as OWL's `owl:inverseOf`, up to date.
-- **No inference.** Kinds of relationship are not composed or closed under properties
-  such as transitivity. What a field holds is all there is.
-- **Exact kinds.** A field marked with a subclass of a kind of relationship is not found
-  when asking for the kind itself, unlike an OWL sub-property.
+- **No assumption about absence.** A field that holds nothing does not say whether the
+  object is related to nothing or the relation is not known yet, as when a handle has not
+  been perceived. The reader decides: a query that treats an empty field as "has none"
+  reasons under a closed world, while OWL always assumes an open one.
+- **Stored in one direction.** A relationship is stored only on its owner, so it cannot
+  drift apart from an inverse such as OWL's `owl:inverseOf`. The inverse is a query: the
+  drawer whose handle is this handle.
+- **Inference per kind.** Composition and transitivity make sense for some kinds and not
+  others: parts of parts are parts, within one kind of part-whole relation, but the
+  author of an author is no author. Whatever a kind infers, it does for itself; the
+  semantic relationship as such infers nothing.
+- **Kinds form a hierarchy.** A field marked with a subclass of a kind of relationship
+  is found when asking for the kind itself, as statements of an OWL sub-property
+  (`rdfs:subPropertyOf`) are statements of its super-property too.

@@ -63,7 +63,7 @@ class HasParts(HasRootKinematicStructureEntity, HasSemanticRelationships, Mixin)
         )
         part._mount_strategy(
             main_has_root_body_annotation=self,
-            relationship=IsPartWholeRelationship.of_wrapped_field(
+            relationship=IsPartWholeRelationship.attached_to_wrapped_field(
                 wrapped_field=wrapped_field
             ),
         )
