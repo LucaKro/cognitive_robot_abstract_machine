@@ -1,3 +1,8 @@
+"""
+Metadata that krrood attaches to dataclass fields, such as whether a field is serialized
+to JSON or which kind of semantic relationship it stands for.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, is_dataclass
