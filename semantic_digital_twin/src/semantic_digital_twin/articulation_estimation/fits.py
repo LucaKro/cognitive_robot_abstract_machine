@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
-from scipy.spatial.transform import RigidTransform, Rotation
+from scipy.spatial.transform import RigidTransform
 from typing_extensions import TYPE_CHECKING, Self
 
 from krrood.patterns.classproperty import classproperty
@@ -19,21 +19,23 @@ from krrood_spatial_math.spatial_types import (
     Vector3,
 )
 from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
-from semantic_digital_twin.articulation_estimation.lie_group_derivatives import (
-    ExponentialCoordinateStack,
-    RotationVectorStack,
-    TransformationStack,
-    Vector3Stack,
-)
+from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.refinement import (
     LinearizedPoseErrors,
+    NormalEquations,
     ScrewMotionRefinement,
-    ScrewMotionStep,
     SoftL1Loss,
+)
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    AxisLineEstimate,
+    SharedParameterCovariance,
+    SlidingDirectionEstimate,
+    UncertaintyCalibration,
 )
 from semantic_digital_twin.world_description.connections import ScrewAxisConnection
 
@@ -158,14 +160,51 @@ class ScrewMotionParameters:
         :param second_index: The index of a later observation.
         :return: The guess that the child moves along the screw axis of the
             displacement between the two observations: its exponential coordinates
-            :math:`\Delta\theta\, S`, taken as :math:`S`. The first observation is the
-            pose at position zero, and the position at each observation sums the steps
-            of :meth:`standardized_steps` projected onto :math:`S`.
+            :math:`\Delta\theta\, S`, taken as :math:`S`, see :meth:`from_screw_axis`.
         """
         stack = observations.parent_T_child_stack
-        screw_axis_entries = RigidTransform.from_matrix(
-            stack[second_index] @ np.linalg.inv(stack[first_index])
-        ).as_exp_coords()
+        return cls.from_screw_axis(
+            observations=observations,
+            noise=noise,
+            screw_axis_entries=RigidTransform.from_matrix(
+                stack[second_index] @ np.linalg.inv(stack[first_index])
+            ).as_exp_coords(),
+        )
+
+    @classmethod
+    def from_prior(
+        cls,
+        *,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        prior: ArticulationPrior,
+    ) -> Self:
+        """
+        :return: The guess that the child moves along the screw axis ``prior`` expects,
+            see :meth:`from_screw_axis`.
+        """
+        return cls.from_screw_axis(
+            observations=observations,
+            noise=noise,
+            screw_axis_entries=prior.screw_axis_entries,
+        )
+
+    @classmethod
+    def from_screw_axis(
+        cls,
+        *,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        screw_axis_entries: npt.NDArray[np.float64],
+    ) -> Self:
+        """
+        :param screw_axis_entries: The screw axis :math:`S` the child is guessed to move
+            along.
+        :return: The guess with the first observation as the pose at position zero and
+            the position at each observation the sum of the steps of
+            :meth:`standardized_steps` projected onto :math:`S`, oriented so that the
+            last position is not negative.
+        """
         standardized_screw_axis = (
             screw_axis_entries / noise.exponential_coordinate_standard_deviations
         )
@@ -176,7 +215,7 @@ class ScrewMotionParameters:
         )
         orientation = np.copysign(1.0, position_steps.sum())
         return cls(
-            reference_parent_T_child=stack[0],
+            reference_parent_T_child=observations.parent_T_child_stack[0],
             positions=np.concatenate([[0.0], np.cumsum(orientation * position_steps)]),
             screw_axis_entries=orientation * screw_axis_entries,
         )
@@ -199,95 +238,117 @@ class ScrewMotionParameters:
             / noise.exponential_coordinate_standard_deviations
         )
 
-    def linearized_errors(
+    def standardized_errors(
         self, *, observations: PoseObservations, noise: ObservationNoise
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param observations: The observed poses.
+        :param noise: The noise they carry.
+        :return: The position and then the orientation errors of each observation, in
+            the predicted pose's frame and divided by their standard deviations, shape
+            (n, 6).
+        """
+        errors = np.empty((len(self.positions), 6))
+        screw_motion_least_squares.predict_errors(
+            observations.parent_T_child_stack,
+            self.reference_parent_T_child,
+            self.positions,
+            self.screw_axis_entries,
+            noise.position_standard_deviation,
+            noise.orientation_standard_deviation,
+            errors,
+            np.empty((len(self.positions), 4, 4)),
+        )
+        return errors
+
+    def linearized_errors(
+        self,
+        *,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        loss: SoftL1Loss,
     ) -> LinearizedPoseErrors:
         r"""
         :param observations: The observed poses.
         :param noise: The noise they carry.
-        :return: The standardized errors of the predicted poses and their exact
-            derivatives. A twist :math:`\delta` that moves a predicted pose in the parent
-            frame changes its position errors by :math:`t \times \delta_\omega -
-            \delta_v` and its orientation errors by :math:`-J^{-1}(e) R^T \delta_\omega`,
-            with :math:`t, R` the predicted position and orientation and :math:`e` the
-            orientation error. A position moves the pose by :math:`S`, the screw axis by
-            the left Jacobian of :math:`\theta S` times :math:`\theta`.
+        :param loss: The loss of each standardized error.
+        :return: The standardized errors of the predicted poses, their exact derivatives
+            and the Gauss-Newton equations of their summed loss. A twist :math:`\delta`
+            that moves a predicted pose in the parent frame changes its position errors
+            by :math:`t \times \delta_\omega - \delta_v` and its orientation errors by
+            :math:`-J^{-1}(e) R^T \delta_\omega`, with :math:`t, R` the predicted
+            position and orientation and :math:`e` the orientation error. A position
+            moves the pose by :math:`S`, the screw axis by the left Jacobian of
+            :math:`\theta S` times :math:`\theta`.
         """
-        exponential_coordinates = np.outer(self.positions, self.screw_axis_entries)
-        displacements = RigidTransform.from_exp_coords(
-            exponential_coordinates
-        ).as_matrix()
-        predicted_stack = displacements @ self.reference_parent_T_child
-        errors = noise.standardized_pose_errors(
-            observed_stack=observations.parent_T_child_stack,
-            predicted_stack=predicted_stack,
-        ).reshape(-1, 6)
-        twist_jacobians = np.zeros((len(self.positions), 6, 6))
-        twist_jacobians[:, :3, :3] = Vector3Stack(
-            entries=predicted_stack[:, :3, 3]
-        ).skew_symmetric_matrices
-        twist_jacobians[:, :3, 3:] = -np.eye(3)
-        twist_jacobians[:, 3:, :3] = -RotationVectorStack(
-            entries=errors[:, 3:] * noise.orientation_standard_deviation
-        ).inverse_left_jacobians @ np.swapaxes(predicted_stack[:, :3, :3], 1, 2)
-        twist_jacobians /= np.repeat(
-            [noise.position_standard_deviation, noise.orientation_standard_deviation], 3
-        )[:, None]
+        count = len(self.positions)
+        errors = np.empty((count, 6))
+        predicted = np.empty((count, 4, 4))
+        screw_motion_least_squares.predict_errors(
+            observations.parent_T_child_stack,
+            self.reference_parent_T_child,
+            self.positions,
+            self.screw_axis_entries,
+            noise.position_standard_deviation,
+            noise.orientation_standard_deviation,
+            errors,
+            predicted,
+        )
+        shared_jacobians = np.empty((count, 6, 12))
+        position_jacobians = np.empty((count, 6))
+        normal_equations = NormalEquations(
+            shared_hessian=np.empty((12, 12)),
+            shared_gradient=np.empty(12),
+            position_hessians=np.empty(count),
+            coupling=np.empty((12, count)),
+            position_gradients=np.empty(count),
+        )
+        screw_motion_least_squares.linearize(
+            predicted,
+            errors,
+            self.positions,
+            self.screw_axis_entries,
+            noise.position_standard_deviation,
+            noise.orientation_standard_deviation,
+            loss.scale,
+            True,
+            shared_jacobians,
+            position_jacobians,
+            normal_equations.shared_hessian,
+            normal_equations.shared_gradient,
+            normal_equations.position_hessians,
+            normal_equations.coupling,
+            normal_equations.position_gradients,
+        )
         return LinearizedPoseErrors(
             errors=errors,
-            reference_pose_jacobians=twist_jacobians
-            @ TransformationStack(matrices=displacements).adjoints,
-            position_jacobians=twist_jacobians @ self.screw_axis_entries,
-            screw_axis_jacobians=twist_jacobians
-            @ (
-                ExponentialCoordinateStack(
-                    entries=exponential_coordinates
-                ).left_jacobians
-                * self.positions[:, None, None]
-            ),
+            shared_jacobians=shared_jacobians,
+            position_jacobians=position_jacobians,
+            normal_equations=normal_equations,
         )
 
-    def copy_with_step(self, *, step: ScrewMotionStep) -> Self:
+    def copy_with_appended_positions(self, *, observations: PoseObservations) -> Self:
         """
-        :param step: The change.
-        :return: A copy changed by it, the pose at position zero moved by its twist in
-            the parent frame.
+        :param observations: The observations this motion explains, followed by new
+            ones.
+        :return: A copy that explains the new observations too, each at the position
+            whose displacement along the screw axis from the pose at position zero comes
+            closest to the observation's.
         """
+        new_poses = observations.parent_T_child_stack[len(self.positions) :]
+        exponential_coordinates = RigidTransform.from_matrix(
+            new_poses @ np.linalg.inv(self.reference_parent_T_child)
+        ).as_exp_coords()
         return replace(
             self,
-            reference_parent_T_child=RigidTransform.from_exp_coords(
-                step.reference_pose_twist
-            ).as_matrix()
-            @ self.reference_parent_T_child,
-            positions=self.positions + step.position_changes,
-            screw_axis_entries=self.screw_axis_entries + step.screw_axis_change,
-        )
-
-    def copy_with_fixed_gauge(self, *, noise: ObservationNoise) -> Self:
-        """
-        :param noise: The noise, whose standard deviations give the screw axis entries
-            a common unit.
-        :return: A copy describing the same motion with the first position zero, the
-            last not negative and the screw axis entries, divided by
-            :attr:`ObservationNoise.exponential_coordinate_standard_deviations`, of
-            length one.
-        """
-        positions = self.positions - self.positions[0]
-        scale = np.copysign(
-            np.linalg.norm(
-                self.screw_axis_entries
-                / noise.exponential_coordinate_standard_deviations
+            positions=np.concatenate(
+                [
+                    self.positions,
+                    exponential_coordinates
+                    @ self.screw_axis_entries
+                    / (self.screw_axis_entries @ self.screw_axis_entries),
+                ]
             ),
-            positions[-1],
-        )
-        return replace(
-            self,
-            reference_parent_T_child=RigidTransform.from_exp_coords(
-                self.positions[0] * self.screw_axis_entries
-            ).as_matrix()
-            @ self.reference_parent_T_child,
-            positions=positions * scale,
-            screw_axis_entries=self.screw_axis_entries / scale,
         )
 
     def copy_with_normalized_screw_axis(self) -> Self:
@@ -379,32 +440,48 @@ class ScrewMotionFit:
             beyond :attr:`ScrewMotionParameters.outlier_threshold`, so that a few
             outliers, such as jumps of the tracker, do not pull the fit away.
         """
-        parameters = (
-            ScrewMotionRefinement(
+        return cls.from_parameters(
+            observations=observations,
+            noise=noise,
+            parameters=ScrewMotionRefinement(
                 observations=observations,
                 noise=noise,
                 loss=SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold),
-            )
-            .refine_lowest(
+            ).refine_lowest(
                 starts=ScrewMotionParameters.initial_guesses(
                     observations=observations,
                     noise=noise,
                     count=ScrewMotionParameters.refined_guess_count,
                 )
-            )
-            .copy_with_normalized_screw_axis()
+            ),
         )
+
+    @classmethod
+    def from_parameters(
+        cls,
+        *,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        parameters: ScrewMotionParameters,
+    ) -> Self:
+        """
+        :param observations: The poses the motion explains.
+        :param noise: The noise they carry.
+        :param parameters: The motion as plain numbers.
+        :return: The fit describing that motion, its screw axis normalized.
+        """
+        normalized = parameters.copy_with_normalized_screw_axis()
         return cls(
             observations=observations,
             noise=noise,
-            reference_parent_T_child=parameters.reference_parent_T_child,
+            reference_parent_T_child=normalized.reference_parent_T_child,
             screw_axis=ScrewAxis(
-                rotation_per_unit_position=Vector3(*parameters.screw_axis_entries[:3]),
+                rotation_per_unit_position=Vector3(*normalized.screw_axis_entries[:3]),
                 translation_per_unit_position=Vector3(
-                    *parameters.screw_axis_entries[3:]
+                    *normalized.screw_axis_entries[3:]
                 ),
             ),
-            positions=parameters.positions,
+            positions=normalized.positions,
         )
 
     @property
@@ -418,6 +495,56 @@ class ScrewMotionFit:
             positions=self.positions,
             screw_axis_entries=self.screw_axis.to_np(),
         ).predicted_parent_T_child_stack
+
+    @property
+    def shared_parameter_covariance(self) -> SharedParameterCovariance:
+        """
+        The covariance of the fit's pose at position zero and screw axis, see
+        :class:`SharedParameterCovariance`.
+        """
+        loss = SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold)
+        return SharedParameterCovariance(
+            linearized_errors=ScrewMotionParameters(
+                reference_parent_T_child=self.reference_parent_T_child,
+                positions=self.positions,
+                screw_axis_entries=self.screw_axis.to_np(),
+            ).linearized_errors(
+                observations=self.observations, noise=self.noise, loss=loss
+            ),
+            loss=loss,
+            screw_axis_entries=self.screw_axis.to_np(),
+        )
+
+    def axis_line_estimate(
+        self, *, calibration: UncertaintyCalibration
+    ) -> AxisLineEstimate:
+        """
+        :param calibration: How much more the fit errs than its covariance predicts.
+        :return: The line the fit turns the child about, stated next to the child's
+            origin at position zero, with its uncertainty. Meaningful only for a fit
+            that turns.
+        """
+        return AxisLineEstimate.from_screw_axis(
+            screw_axis_entries=self.screw_axis.to_np(),
+            screw_axis_covariance=self.shared_parameter_covariance.screw_axis_covariance_matrix,
+            reference_point=self.reference_parent_T_child[:3, 3],
+            calibration=calibration,
+        )
+
+    def sliding_direction_estimate(
+        self, *, calibration: UncertaintyCalibration
+    ) -> SlidingDirectionEstimate:
+        """
+        :param calibration: How much more the fit errs than its covariance predicts.
+        :return: The direction the fit moves the child's origin at position zero in,
+            with its uncertainty.
+        """
+        return SlidingDirectionEstimate.from_screw_axis(
+            screw_axis_entries=self.screw_axis.to_np(),
+            screw_axis_covariance=self.shared_parameter_covariance.screw_axis_covariance_matrix,
+            child_point=self.reference_parent_T_child[:3, 3],
+            calibration=calibration,
+        )
 
     @property
     def standardized_errors(self) -> npt.NDArray[np.float64]:

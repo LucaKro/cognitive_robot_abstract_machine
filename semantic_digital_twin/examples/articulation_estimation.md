@@ -47,6 +47,9 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    UncertaintyCalibration,
+)
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import ScrewAxisConnection
@@ -368,8 +371,113 @@ since turning the frame about the axis does not change the motion, so this place
 The positions the fit observed are not limits of the connection: the door may well open further than it
 was seen to.
 
+## How sure the fit is
+
+A robot that acts on a fit while the part still moves, or that combines it with what it already
+believes about the part, needs to know how far the fit may be off. `axis_line_estimate` states the
+fit in the quantities that describe a hinge or a screw, whatever the scale of the screw axis: the axis's
+direction, its point closest to the child's origin at position zero, and its pitch, the advance per
+radian, with their covariance. `sliding_direction_estimate` does the same for the direction the child's
+origin slides in:
+
+```{code-cell} ipython3
+door_line = door_fit.axis_line_estimate(
+    calibration=UncertaintyCalibration.axis_line_on_motion_capture()
+)
+door_spreads = np.sqrt(np.diag(door_line.covariance_matrix))
+print("direction:", door_line.direction.round(3))
+print("direction spread in degrees:", np.degrees(np.linalg.norm(door_spreads[:3])).round(2))
+print("axis point:", door_line.point.round(3))
+print("axis point spread in mm:", (1000 * np.linalg.norm(door_spreads[3:6])).round(2))
+print("pitch spread in mm per radian:", (1000 * door_spreads[6]).round(2))
+```
+
+The spread of the direction and of the point is across the axis only: along it, the direction is a unit
+vector and the point is the one closest to the child.
+
+The covariance starts from the spread the observations' errors leave, through the derivatives of the
+fit. Two things widen it:
+- **Errors correlated in time.** A tracker's errors drift rather than jump, so consecutive observations
+  carry less than independent ones. The covariance grows by $(1 + \phi) / (1 - \phi)$, with $\phi$ the
+  correlation of each error with the one before.
+- **The calibration.** A real joint is not an exact screw: a hinge has play, and the parts flex. An
+  `UncertaintyCalibration` multiplies the covariance by a factor and adds a spread that does not shrink
+  with more observations. `axis_line_on_motion_capture` and `sliding_direction_on_motion_capture` were
+  measured on [recorded motions](articulation_estimation_rbo.md);
+  `UncertaintyCalibration.uncalibrated()` keeps the covariance as the observations alone give it.
+
 [Estimating connections from recorded motions](articulation_estimation_rbo.md) measures how well the
 fit recovers real joints recorded by motion capture, and compares it with other estimators.
+
+## Following beliefs while the part moves
+
+A robot that opens a door has to choose where to push long before the door is fully open, and it rarely
+starts from nothing: its semantic digital twin usually knows which edge a door is hinged on, or that a
+front is a drawer. That belief is often right, sometimes a little off and sometimes the wrong kind of
+connection altogether. `ScrewMotionHypotheses` keeps the belief, as an `ArticulationPrior` with a small
+spread, next to alternatives of both kinds with a larger one. Each is a `ScrewMotionHypothesis`, refit
+whenever new poses arrive, and `most_likely` is the one whose fit explains the observations best,
+counting its prior.
+
+Below, the twin wrongly believes the door to be a drawer that slides straight out. The alternatives are
+hinges on either vertical edge of the door. The poses arrive at 100 Hz while the door opens by
+70 degrees in two seconds, and the hypotheses are refit ten times a second:
+
+```{code-cell} ipython3
+from semantic_digital_twin.articulation_estimation.hypotheses import ScrewMotionHypotheses
+from semantic_digital_twin.articulation_estimation.priors import PrismaticPrior, RevolutePrior
+
+streamed_door_poses = observed_poses(
+    screw_axis=ScrewAxisConnection.create_revolute_screw_axis(axis=Vector3.Z()),
+    positions=np.linspace(0.0, np.radians(70), 200),
+    parent_T_connection=HomogeneousTransformationMatrix.from_xyz_rpy(x=0.3, y=-0.4, z=0.9),
+    connection_T_child=HomogeneousTransformationMatrix.from_xyz_rpy(x=0.4, y=0.02),
+    noise=tracker_noise,
+    seed=2,
+)
+drawer_belief = PrismaticPrior(
+    direction=np.array([0.0, 1.0, 0.0]), direction_standard_deviation=np.radians(5)
+)
+hinge_left = RevolutePrior(
+    direction=np.array([0.0, 0.0, 1.0]),
+    direction_standard_deviation=np.radians(10),
+    point=np.array([0.3, -0.4, 0.9]),
+    line_standard_deviation=0.1,
+)
+hinge_right = RevolutePrior(
+    direction=np.array([0.0, 0.0, 1.0]),
+    direction_standard_deviation=np.radians(10),
+    point=np.array([1.1, -0.4, 0.9]),
+    line_standard_deviation=0.1,
+)
+names = {id(drawer_belief): "drawer", id(hinge_left): "hinge left", id(hinge_right): "hinge right"}
+door_hypotheses = ScrewMotionHypotheses.from_priors(
+    priors=[drawer_belief, hinge_left, hinge_right], noise=tracker_noise
+)
+for count in range(10, len(streamed_door_poses) + 1, 10):
+    door_hypotheses.update(
+        observations=PoseObservations(parent_T_child_stack=streamed_door_poses[:count])
+    )
+    if count in (20, 50, 200):
+        most_likely = door_hypotheses.most_likely
+        print(
+            f"after {count / 100:.1f} s:",
+            names[id(most_likely.prior)],
+            "| axis direction",
+            np.round(most_likely.fit.screw_axis.unit_direction[:3].to_list(), 3),
+        )
+```
+
+Each refit starts from the hypothesis's previous fit, so that it takes a few steps. It uses every third
+observation, since consecutive observations of a tracker carry nearly the same error, and once more than
+100 would be used it uses every sixth, then every twelfth and so on. A refit therefore takes about the
+same time however long the motion goes on.
+
+How much a prior counts against the observations follows from how much less the observations carry
+than their number suggests: their errors' correlation in time, and the factor of the
+`UncertaintyCalibration` of that kind of fit. A prior's cost grows only logarithmically beyond five of
+its standard deviations, so that observations can overrule a belief that is wrong, as here, instead of
+being pulled towards it.
 
 ## How the fit works
 
@@ -380,11 +488,11 @@ $$
 \hat{P}_i = e^{[S]\,\theta_i}\,P_0,
 $$
 
-where $e^{[S]\,\theta}$ is the displacement by the position $\theta$ along $S$. The displacement and its
-inverse, the logarithm, are those of
-[`scipy.spatial.transform.RigidTransform`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.transform.RigidTransform.html),
-`from_exp_coords` and `as_exp_coords`, which compute the same exponential as
-`ScrewAxis.to_displacement`.
+where $e^{[S]\,\theta}$ is the displacement by the position $\theta$ along $S$, the same exponential as
+`ScrewAxis.to_displacement` and as `from_exp_coords` of
+[`scipy.spatial.transform.RigidTransform`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.transform.RigidTransform.html).
+The refinement computes it, the logarithm and all derivatives in functions compiled with
+[numba](https://numba.pydata.org/).
 
 - **The first guess** comes from pairs of observations, as {cite:t}`sturm2011probabilistic` start from
   minimal sets of observations. The displacement from observation $i$ to a later one $j$ is a move by
@@ -416,6 +524,19 @@ inverse, the logarithm, are those of
   At the end the screw axis is normalized as {cite:t}`lynch2017modern` define it, the rotation part a
   unit vector if the child turns and the translation part otherwise, which makes the positions radians
   or meters.
+- **A prior** adds $w \sum_k \frac{\sigma^2}{2} \log\big(1 + (r_k / \sigma)^2\big)$ to the summed loss,
+  with $r_k$ the residuals of the screw axis against the belief, each divided by its standard
+  deviation, and $\sigma = 5$. For a hinge they are the direction and the line in the two directions
+  across the axis and the pitch, for a drawer the direction the child's origin moves in and the rotation
+  per meter. The weight is $w = \tau\,k$, with $\tau = (1 + \phi) / (1 - \phi)$ for the correlation
+  $\phi$ of each error with the one before, and $k$ the calibration's covariance factor.
+- **The uncertainty** of the twelve shared numbers is the sandwich
+  $H^{+} \big(\sum_i s_i s_i^T\big) H^{+}$ of [M-estimators](https://en.wikipedia.org/wiki/M-estimator),
+  with $H$ the equations of the shared numbers once each position is solved for, $H^{+}$ its inverse
+  apart from the two changes above that change no prediction, and $s_i$ the gradient of observation
+  $i$'s loss. Unlike $H^{+}$ alone, it holds when the noise is not the one the fit was told. With $n$
+  observations and the ten shared numbers that change a prediction, it is multiplied by $n / (n - 10)$,
+  since the errors come out smaller than the noise where the fit adapted to them.
 
 ```{note}
 The angle of a rotation is only known up to whole revolutions, so consecutive observations have to be
@@ -459,6 +580,13 @@ assert np.allclose(
     cabinet_world.compute_forward_kinematics_np(root=cabinet, tip=door),
     door_fit.predicted_parent_T_child_stack[-1],
 )
+assert np.allclose(door_line.direction, [0, 0, 1], atol=0.02)
+most_likely_door = door_hypotheses.most_likely
+assert most_likely_door.prior is hinge_left
+assert np.allclose(direction_of(most_likely_door.fit), [0, 0, 1], atol=0.02)
+assert np.allclose(axis_point_of(most_likely_door.fit)[:2], [0.3, -0.4], atol=0.01)
+assert 0 < np.degrees(np.linalg.norm(door_spreads[:3])) < 5
+assert np.linalg.norm(door_line.point[:2] - [0.3, -0.4]) < 0.01
 ```
 
 ## References

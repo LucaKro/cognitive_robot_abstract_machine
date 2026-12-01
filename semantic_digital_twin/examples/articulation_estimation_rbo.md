@@ -105,6 +105,58 @@ revolutions away, does not count.
 A fit took a median of 1.2 s, and 18.8 s for the longest motion, 6,911 observations, with six fits
 running at once on a 12-core machine.
 
+## How sure the fit is
+
+The [uncertainty of a fit](articulation_estimation.md) states a spread for each quantity a prior on the
+joint would state. The experiment compares each with the error against the reference, in the
+quantities across the reference's direction:
+- for a revolute joint, the direction (two numbers), the axis line next to the child (two) and the pitch;
+- for a prismatic joint, the direction the child's origin slides in (two).
+
+The reference's own spread, from the fits it combines, is added to the fit's. A calibrated spread holds
+68 % of the errors within one standard deviation, and its *normalized error*, the squared length of the
+errors in the metric of their covariance, has the median of a chi-squared distribution: 4.35 for five
+numbers, 1.39 for two.
+
+As the observations alone give it, the spread is far too small for both kinds, at every share of the
+excursion:
+
+| Share of the excursion | Revolute: within one spread | Normalized error, median | Prismatic: within one spread | Normalized error |
+| --- | --- | --- | --- | --- |
+| 10 % | 31 % | 201 | 34 % | 36 |
+| 25 % | 31 % | 138 | 33 % | 15 |
+| 50 % | 27 % | 134 | 38 % | 18 |
+| all | 28 % | 122 | 38 % | 16 |
+
+A real joint is not an exact screw: a hinge has play, and the markers sit differently between
+recordings. The `UncertaintyCalibration` of each kind therefore multiplies the spread by a factor,
+adds a floor that does not shrink with more observations, and weakens the correlations between the
+direction, the line and the pitch. Factor and floors are chosen so that 68 % of the errors lie within
+one spread for each share of the excursion and for each quarter of the predicted spreads; the shrinkage
+so that the median normalized error is consistent at each share.
+
+| | Factor | Direction floor | Line floor | Pitch floor | Shrinkage |
+| --- | --- | --- | --- | --- | --- |
+| Revolute | 7.3 | 0.87° | 1.3 mm | 0.3 mm/rad | 0.9 |
+| Prismatic | 12.7 | 0.30° | | | |
+
+Each object's errors, against the calibration fit to all other objects:
+
+| Share of the excursion | Revolute: within one spread | Normalized error, median | Within the 95 % bound | Prismatic: within one spread | Normalized error | Within the 95 % bound |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10 % | 66 % | 5.01 | 68 % | 60 % | 2.97 | 53 % |
+| 25 % | 68 % | 4.87 | 73 % | 71 % | 1.11 | 74 % |
+| 50 % | 68 % | 4.85 | 79 % | 74 % | 1.08 | 80 % |
+| all | 74 % | 3.85 | 81 % | 77 % | 0.67 | 86 % |
+
+- **The tails are heavy.** Far fewer than 95 % of the errors lie within the 95 % bound, most of all early
+  in a motion: no spread that fits the typical error also covers the few gross misfits. An estimator
+  that combines the fit with a prior has to allow for a fit that is far off more often than a normal
+  distribution says.
+- **Prismatic fits early in a motion are too sure**, 60 % within one spread at a tenth of the
+  excursion, and too cautious at its end, 77 %. None of the ways of widening the spread below kept both
+  within ten points of 68 %.
+
 ## Running it
 
 The experiment lives in the `experiments` package, in `experiments.articulation_estimation`. It
@@ -118,7 +170,15 @@ python -m experiments.articulation_estimation.runner \
 
 `--objects microwave cabinet` limits it to some objects. The results hold, for every joint motion,
 its errors against the reference, the noise estimated for it, and the fits of the observations up to
-10 %, 25 % and 50 % of its excursion.
+10 %, 25 % and 50 % of its excursion, each also with the uncalibrated spreads of the fit and of the
+reference. The calibration is fit to the results, in about half a minute:
+
+```bash
+python -m experiments.articulation_estimation.calibration \
+    --results results.json --output calibration.json
+```
+
+It writes, for each kind of joint, the calibration fit to all objects and the table above.
 
 ## Other estimators measured
 
@@ -149,6 +209,38 @@ same cost as `least_squares` to 0.01 % on 339, a cost up to 0.29 % lower on 12 a
 higher on 3. It took a median of 0.56 s and at most 2.16 s, against 1.21 s and 177 s. Starting from
 the best initial guess alone, 5 of those motions ended in a minimum with a cost 25–75 % higher;
 refining the three best guesses for ten steps each and going on with the lowest brought four of them to the same cost as `least_squares`, and the fifth to 1.4 % above it.
+
+### The spread of a fit
+
+Ways of widening the spread the observations give, for the revolute joints, each fit to the other
+objects so that 68 % of the errors lie within one spread at each share of the excursion:
+
+| Widening | Within one spread at 10 / 25 / 50 % / all |
+| --- | --- |
+| A constant factor, 137 | 82 / 75 / 68 / 53 % |
+| The correlation time from the errors' correlation at lag one, times 9.6 | 73 / 70 / 67 / 63 % |
+| The correlation time summed over lags as Sokal's window does, times 6.1 | 72 / 69 / 66 / 68 % |
+| The correlation time at lag one, times 7.6, with floors | 69 / 68 / 67 / 70 % |
+
+- **Correlation in time.** The errors of a fit are correlated over many consecutive observations, so
+  the spread grows with the correlation time. Estimated from a fit's own errors, it comes out short of
+  the noise's: for simulated errors each correlated with the one before by 0.9, a correlation time of
+  19, a fit's errors gave 16.5 at lag one and 11.2 summed. The calibration's factor makes up for it.
+  The Newey–West estimator, which sums the products of the errors' gradients up to a lag, grew with
+  that lag on simulated motions even with independent errors, whose gradients sum to zero at the fit.
+- **Few observations.** On simulated motions of a door with independent errors, the spread was too
+  small for short motions: a mean normalized error of 14.9 for 15 observations, 8.0 for 30 and 5.1
+  for 400, against 5. Multiplying by $n / (n - 10)$ made it 4.95, 5.34 and 4.96.
+- **Fitting to the likelihood.** Choosing factor and floor by the likelihood of a normal distribution
+  instead put the median normalized error of the full revolute fits at 0.9–2.4, against 4.35: the few
+  gross misfits made every spread wide. A heavy-tailed Student-t likelihood put it at 5.1–8.6.
+- **A power of the predicted spread**, a standard deviation of $a\,\sigma^\beta$, gave $\beta$ of
+  0.94–0.98 for revolute joints, no better than a factor. For prismatic ones it gave 0.72, with 54 %
+  of the errors within one spread at a tenth of the excursion.
+- **Without the shrinkage** the median normalized error of the revolute fits was 19.3, 9.4, 6.6 and
+  4.6 at 10 %, 25 %, 50 % and all of the excursion, while each error alone lay within its spread as
+  often as with it: early in a motion the fit predicts the direction, the line and the pitch to err
+  together far more than they do.
 
 ### Loss functions
 

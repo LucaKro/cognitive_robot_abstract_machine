@@ -18,6 +18,7 @@ import pytest
 import yaml
 from numpy.testing import assert_allclose
 from scipy.spatial.transform import RigidTransform, Rotation
+from scipy.stats import chi2
 
 from experiments.articulation_estimation import dataset
 from experiments.articulation_estimation.dataset import (
@@ -30,9 +31,20 @@ from experiments.articulation_estimation.dataset import (
     RecordFileTemplate,
     RigidBodyPosesColumn,
 )
-from experiments.articulation_estimation.evaluation import FullFit, JointAxis
+from experiments.articulation_estimation.calibration import (
+    CalibrationFit,
+    CalibrationSample,
+)
+from experiments.articulation_estimation.evaluation import (
+    FullFit,
+    JointAxis,
+    UncertaintyErrors,
+)
 from experiments.articulation_estimation.runner import RBOExperiment
 from semantic_digital_twin.articulation_estimation.observations import ObservationNoise
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    UncertaintyCalibration,
+)
 
 
 # %% A synthetic dataset
@@ -471,6 +483,9 @@ def test_experiment_recovers_a_joint_recorded_three_times(
         assert result.kind == joint.kind
         assert result.full_fit_errors_to_reference.direction_degrees < 0.5
         assert len(result.partial_fits) == 3
+        assert result.full_fit_uncertainty_errors.normalized_error(
+            calibration=UncertaintyCalibration.uncalibrated()
+        ) < chi2.ppf(0.999, len(result.full_fit_uncertainty_errors.errors))
 
 
 # %% Axes
@@ -492,3 +507,74 @@ def test_prismatic_direction_is_the_child_sliding_direction(child_distance: floa
     )
 
     assert_allclose(axis.direction, sliding_direction)
+
+
+# %% Calibration
+def test_uncertainty_errors_vanish_for_the_reference_itself():
+    """
+    A fit that is its own reference has no errors, in either kind of joint.
+    """
+    entries = np.array([0.0, 0.0, 1.0, 0.0, -0.3, 0.02])
+    child_position = np.array([0.4, 0.1, 0.2])
+    for kind in JointKind:
+        reference = JointAxis.from_screw_axis_entries(
+            kind=kind, entries=entries, child_position=child_position
+        )
+        errors = UncertaintyErrors.projected(
+            screw_axis_entries=entries,
+            screw_axis_covariance=np.eye(6),
+            reference=reference,
+            child_position=child_position,
+        )[0]
+        assert_allclose(errors, 0.0, atol=1e-12)
+
+
+def synthetic_calibration_samples(
+    *, covariance_factor: float, direction_floor: float
+) -> list[CalibrationSample]:
+    """
+    :return: Samples of a prismatic joint on two objects whose errors spread as
+        ``covariance_factor`` times their predicted covariance plus ``direction_floor``,
+        with predicted spreads that differ by a factor of 100 between samples.
+    """
+    generator = np.random.default_rng(6)
+    samples = []
+    for index in range(2000):
+        predicted = (10 ** generator.uniform(-3.0, -1.0)) ** 2 * np.eye(2)
+        true_covariance = covariance_factor * predicted + direction_floor**2 * np.eye(2)
+        samples.append(
+            CalibrationSample(
+                object_name=f"object {index % 2}",
+                excursion_fraction=[0.1, 1.0][index % 4 // 2],
+                uncertainty_errors=UncertaintyErrors(
+                    kind=JointKind.PRISMATIC,
+                    errors=generator.multivariate_normal(
+                        np.zeros(2), true_covariance
+                    ).tolist(),
+                    fit_covariance=predicted.tolist(),
+                    reference_covariance=np.zeros((2, 2)).tolist(),
+                    reference_fit_count=10**6,
+                ),
+            )
+        )
+    return samples
+
+
+def test_calibration_recovers_the_factor_and_floor_of_the_spread():
+    """
+    Fit to errors whose spread is known, the calibration finds its factor and floor, and
+    holds on the object it was not fit to.
+    """
+    report = CalibrationFit(
+        kind=JointKind.PRISMATIC,
+        samples=synthetic_calibration_samples(
+            covariance_factor=9.0, direction_floor=0.01
+        ),
+    ).report()
+
+    assert report.calibration.covariance_factor == pytest.approx(9.0, rel=0.25)
+    assert report.calibration.direction_floor == pytest.approx(0.01, rel=0.25)
+    for fraction in report.held_out:
+        assert fraction.within_spread_share == pytest.approx(
+            CalibrationFit.target_share, abs=0.04
+        )

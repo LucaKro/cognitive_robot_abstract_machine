@@ -1,0 +1,388 @@
+"""
+Tests of the uncertainty of a fitted screw motion.
+"""
+
+from __future__ import annotations
+
+# %% Imports
+import numpy as np
+import numpy.typing as npt
+import pytest
+from numpy.testing import assert_allclose
+from scipy.spatial.transform import RigidTransform, Rotation
+
+from semantic_digital_twin.articulation_estimation.exceptions import (
+    TooFewObservationsForUncertaintyError,
+)
+from semantic_digital_twin.articulation_estimation.fits import (
+    ScrewMotionFit,
+    ScrewMotionParameters,
+)
+from semantic_digital_twin.articulation_estimation.observations import (
+    ObservationNoise,
+    PoseObservations,
+)
+from semantic_digital_twin.articulation_estimation.refinement import (
+    LinearizedPoseErrors,
+    NormalEquations,
+    SoftL1Loss,
+)
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    AxisLineEstimate,
+    SharedParameterCovariance,
+    SlidingDirectionEstimate,
+    UncertaintyCalibration,
+)
+
+
+# %% Helpers
+@pytest.fixture()
+def tracker_noise() -> ObservationNoise:
+    """
+    The noise of a good motion tracker: a millimeter and a quarter of a degree.
+    """
+    return ObservationNoise(
+        position_standard_deviation=0.001, orientation_standard_deviation=0.005
+    )
+
+
+door_screw_axis = np.array([0.0, 0.0, 1.0, 0.0, -0.3, 0.02])
+"""
+A door that turns about the vertical line through (0.3, 0, 0), advancing 2 cm per
+radian.
+"""
+
+door_reference_pose = RigidTransform.from_exp_coords([0.0, 0.2, -0.1, 0.4, 0.1, 0.0])
+"""
+The child's pose at position zero.
+"""
+
+
+def autoregressive_errors(
+    *, generator: np.random.Generator, count: int, correlation: float
+) -> npt.NDArray[np.float64]:
+    """
+    :return: Standard normal errors, shape (count, 6), each correlated with the one
+        before by ``correlation``.
+    """
+    errors = np.empty((count, 6))
+    errors[0] = generator.normal(size=6)
+    for index in range(1, count):
+        errors[index] = correlation * errors[index - 1] + np.sqrt(
+            1 - correlation**2
+        ) * generator.normal(size=6)
+    return errors
+
+
+def observed_door(
+    *, noise: ObservationNoise, errors: npt.NDArray[np.float64]
+) -> PoseObservations:
+    """
+    :param errors: The standardized position then orientation error of each pose.
+    :return: The door's poses over 1.2 rad, disturbed by ``errors`` times ``noise``.
+    """
+    positions = np.linspace(0.0, 1.2, len(errors))
+    poses = (
+        RigidTransform.from_exp_coords(np.outer(positions, door_screw_axis)).as_matrix()
+        @ door_reference_pose.as_matrix()
+    )
+    poses[:, :3, 3] += noise.position_standard_deviation * errors[:, :3]
+    poses[:, :3, :3] = (
+        Rotation.from_matrix(poses[:, :3, :3])
+        * Rotation.from_rotvec(noise.orientation_standard_deviation * errors[:, 3:])
+    ).as_matrix()
+    return PoseObservations(parent_T_child_stack=poses)
+
+
+def fitted_door(
+    *, noise: ObservationNoise, seed: int, count: int = 60
+) -> ScrewMotionFit:
+    """
+    :return: The fit of ``count`` poses of the door with independent errors.
+    """
+    errors = np.random.default_rng(seed).normal(size=(count, 6))
+    return ScrewMotionFit.fit(
+        observations=observed_door(noise=noise, errors=errors), noise=noise
+    )
+
+
+def line_vector(*, estimate: AxisLineEstimate) -> npt.NDArray[np.float64]:
+    """
+    :return: The direction, point and pitch of ``estimate`` as one vector.
+    """
+    return np.concatenate([estimate.direction, estimate.point, [estimate.pitch]])
+
+
+# %% The shared numbers
+def test_unobservable_directions_change_no_prediction(tracker_noise: ObservationNoise):
+    """
+    Along each unobservable direction of the shared numbers, a change of the positions
+    cancels every error's change.
+    """
+    fit = fitted_door(noise=tracker_noise, seed=1)
+    covariance = fit.shared_parameter_covariance
+    linearized = covariance.linearized_errors
+    for direction in covariance.unobservable_directions.T:
+        shared_change = np.einsum("kic,c->ki", linearized.shared_jacobians, direction)
+        position_changes = -np.sum(
+            shared_change * linearized.position_jacobians, axis=1
+        ) / np.sum(linearized.position_jacobians**2, axis=1)
+        remaining = shared_change + position_changes[:, None] * (
+            linearized.position_jacobians
+        )
+        assert np.max(np.abs(remaining)) < 1e-6 * np.max(np.abs(shared_change))
+
+
+def test_pseudo_inverse_inverts_where_the_equations_are_regular(
+    tracker_noise: ObservationNoise,
+):
+    """
+    :math:`H H^{+} H = H`, and :math:`H^{+}` is zero along the unobservable directions.
+    """
+    covariance = fitted_door(noise=tracker_noise, seed=2).shared_parameter_covariance
+    hessian = covariance.linearized_errors.normal_equations.reduced_hessian
+    inverse = covariance.reduced_hessian_pseudo_inverse
+    assert_allclose(
+        hessian @ inverse @ hessian, hessian, atol=1e-8 * np.max(np.abs(hessian))
+    )
+    assert_allclose(
+        inverse @ covariance.unobservable_directions,
+        0.0,
+        atol=1e-8 * np.max(np.abs(inverse)),
+    )
+
+
+def test_covariance_matches_the_spread_of_fits_with_independent_errors(
+    tracker_noise: ObservationNoise,
+):
+    """
+    Over 50 fits of 30 poses of the door with independent errors, the median of the axis
+    line's errors normalized by its predicted covariance is that of a chi-squared
+    distribution with its 5 numbers, 4.35.
+    """
+    true_line = AxisLineEstimate.from_screw_axis(
+        screw_axis_entries=door_screw_axis,
+        screw_axis_covariance=np.zeros((6, 6)),
+        reference_point=door_reference_pose.translation,
+        calibration=UncertaintyCalibration.uncalibrated(),
+    )
+    normalized_errors = []
+    for seed in range(50):
+        estimate = fitted_door(
+            noise=tracker_noise, seed=seed, count=30
+        ).axis_line_estimate(calibration=UncertaintyCalibration.uncalibrated())
+        error = line_vector(estimate=estimate) - line_vector(estimate=true_line)
+        normalized_errors.append(
+            error @ np.linalg.pinv(estimate.covariance_matrix, hermitian=True) @ error
+        )
+    assert 3.0 < np.median(normalized_errors) < 5.7
+
+
+def test_too_few_observations_for_an_uncertainty_raise(tracker_noise: ObservationNoise):
+    """
+    Ten poses cannot show the spread of the ten shared numbers that change a prediction.
+    """
+    covariance = fitted_door(
+        noise=tracker_noise, seed=5, count=10
+    ).shared_parameter_covariance
+    with pytest.raises(TooFewObservationsForUncertaintyError):
+        _ = covariance.covariance_matrix
+
+
+# %% The correlation time
+@pytest.mark.parametrize("correlation", [0.0, 0.5, 0.9])
+def test_correlation_time_of_autoregressive_errors(correlation: float):
+    r"""
+    Errors each correlated with the one before by :math:`\phi` have a correlation time of
+    :math:`(1 + \phi) / (1 - \phi)`.
+    """
+    errors = autoregressive_errors(
+        generator=np.random.default_rng(3), count=20_000, correlation=correlation
+    )
+    count = len(errors)
+    covariance = SharedParameterCovariance(
+        linearized_errors=LinearizedPoseErrors(
+            errors=errors,
+            shared_jacobians=np.zeros((count, 6, 12)),
+            position_jacobians=np.zeros((count, 6)),
+            normal_equations=NormalEquations(
+                shared_hessian=np.zeros((12, 12)),
+                shared_gradient=np.zeros(12),
+                position_hessians=np.ones(count),
+                coupling=np.zeros((12, count)),
+                position_gradients=np.zeros(count),
+            ),
+        ),
+        loss=SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold),
+        screw_axis_entries=door_screw_axis,
+    )
+    assert covariance.correlation_time == pytest.approx(
+        (1 + correlation) / (1 - correlation), rel=0.1
+    )
+
+
+def test_correlated_errors_widen_the_covariance(tracker_noise: ObservationNoise):
+    """
+    The same door fit with correlated instead of independent errors predicts a wider
+    spread, by its correlation time.
+    """
+    covariance = ScrewMotionFit.fit(
+        observations=observed_door(
+            noise=tracker_noise,
+            errors=autoregressive_errors(
+                generator=np.random.default_rng(4), count=300, correlation=0.9
+            ),
+        ),
+        noise=tracker_noise,
+    ).shared_parameter_covariance
+    assert covariance.correlation_time > 5
+    assert_allclose(
+        covariance.covariance_matrix,
+        covariance.correlation_time * covariance.independent_covariance_matrix,
+    )
+
+
+# %% The axis
+def central_difference_jacobian(
+    *, quantities, screw_axis_entries: npt.NDArray[np.float64], step: float = 1e-6
+) -> npt.NDArray[np.float64]:
+    """
+    :param quantities: Maps screw axis entries to a vector of quantities.
+    :return: The derivative of ``quantities`` by the entries, by central differences.
+    """
+    return np.stack(
+        [
+            (
+                quantities(screw_axis_entries + step * unit)
+                - quantities(screw_axis_entries - step * unit)
+            )
+            / (2 * step)
+            for unit in np.eye(6)
+        ],
+        axis=1,
+    )
+
+
+screw_axis_entries_off_the_origin = np.array([0.3, -0.5, 0.8, 0.2, 0.4, -0.1])
+"""
+A helical screw axis whose line passes away from the parent's origin.
+"""
+
+reference_point = np.array([0.5, -0.2, 0.9])
+"""
+A point away from the axis.
+"""
+
+
+def test_axis_line_covariance_propagates_by_its_derivative():
+    """
+    With the identity as the screw axis's covariance, the line's covariance is the
+    product of its derivative with itself.
+    """
+
+    def quantities(entries: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """
+        :return: The line's direction, point and pitch for ``entries``.
+        """
+        return line_vector(
+            estimate=AxisLineEstimate.from_screw_axis(
+                screw_axis_entries=entries,
+                screw_axis_covariance=np.eye(6),
+                reference_point=reference_point,
+                calibration=UncertaintyCalibration.uncalibrated(),
+            )
+        )
+
+    jacobian = central_difference_jacobian(
+        quantities=quantities, screw_axis_entries=screw_axis_entries_off_the_origin
+    )
+    estimate = AxisLineEstimate.from_screw_axis(
+        screw_axis_entries=screw_axis_entries_off_the_origin,
+        screw_axis_covariance=np.eye(6),
+        reference_point=reference_point,
+        calibration=UncertaintyCalibration.uncalibrated(),
+    )
+    assert_allclose(estimate.covariance_matrix, jacobian @ jacobian.T, atol=1e-8)
+
+
+def test_sliding_direction_covariance_propagates_by_its_derivative():
+    """
+    As for the axis line, for the direction a point of the child slides in.
+    """
+
+    def quantities(entries: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """
+        :return: The sliding direction for ``entries``.
+        """
+        return SlidingDirectionEstimate.from_screw_axis(
+            screw_axis_entries=entries,
+            screw_axis_covariance=np.eye(6),
+            child_point=reference_point,
+            calibration=UncertaintyCalibration.uncalibrated(),
+        ).direction
+
+    jacobian = central_difference_jacobian(
+        quantities=quantities, screw_axis_entries=screw_axis_entries_off_the_origin
+    )
+    estimate = SlidingDirectionEstimate.from_screw_axis(
+        screw_axis_entries=screw_axis_entries_off_the_origin,
+        screw_axis_covariance=np.eye(6),
+        child_point=reference_point,
+        calibration=UncertaintyCalibration.uncalibrated(),
+    )
+    assert_allclose(estimate.covariance_matrix, jacobian @ jacobian.T, atol=1e-8)
+
+
+def test_calibration_floors_spread_only_perpendicular_to_the_axis():
+    """
+    The floors add their spread across the axis's direction and to the pitch, and none
+    along the direction.
+    """
+    calibration = UncertaintyCalibration(
+        covariance_factor=1.0,
+        direction_floor=0.01,
+        line_floor=0.002,
+        pitch_floor=0.003,
+        block_correlation_shrinkage=0.0,
+    )
+    estimate = AxisLineEstimate.from_screw_axis(
+        screw_axis_entries=screw_axis_entries_off_the_origin,
+        screw_axis_covariance=np.zeros((6, 6)),
+        reference_point=reference_point,
+        calibration=calibration,
+    )
+    direction = estimate.direction
+    across = np.cross(direction, [1.0, 0.0, 0.0])
+    across /= np.linalg.norm(across)
+    covariance = estimate.covariance_matrix
+    assert direction @ covariance[:3, :3] @ direction == pytest.approx(0.0, abs=1e-15)
+    assert direction @ covariance[3:6, 3:6] @ direction == pytest.approx(0.0, abs=1e-15)
+    assert across @ covariance[:3, :3] @ across == pytest.approx(0.01**2)
+    assert across @ covariance[3:6, 3:6] @ across == pytest.approx(0.002**2)
+    assert covariance[6, 6] == pytest.approx(0.003**2)
+
+
+def test_shrinkage_weakens_only_the_covariances_between_blocks():
+    """
+    Shrinking keeps the covariance of the direction, the line and the pitch each with
+    itself, scales those between them, and leaves the covariance positive semidefinite.
+    """
+    generator = np.random.default_rng(7)
+    factor = generator.normal(size=(7, 7))
+    covariance = factor @ factor.T
+    calibration = UncertaintyCalibration(
+        covariance_factor=1.0,
+        direction_floor=0.0,
+        line_floor=0.0,
+        pitch_floor=0.0,
+        block_correlation_shrinkage=0.75,
+    )
+
+    shrunk = calibration.shrunk_across_blocks(
+        covariance=covariance, block_sizes=[3, 3, 1]
+    )
+
+    assert_allclose(shrunk[:3, :3], covariance[:3, :3])
+    assert_allclose(shrunk[3:6, 3:6], covariance[3:6, 3:6])
+    assert_allclose(shrunk[:3, 3:], 0.25 * covariance[:3, 3:])
+    assert np.min(np.linalg.eigvalsh(shrunk)) > -1e-12
