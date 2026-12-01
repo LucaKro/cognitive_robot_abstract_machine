@@ -25,14 +25,13 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
-from semantic_digital_twin.articulation_estimation.priors import (
-    ArticulationPrior,
-    PrismaticPrior,
-    RevolutePrior,
-)
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.refinement import (
     ScrewMotionRefinement,
 )
+from krrood_spatial_math.spatial_types import ScrewAxis, Vector3
+from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
+from semantic_digital_twin.world_description.connections import ScrewAxisConnection
 from .test_articulation_estimation import ObservedScrewMotion, screw_motions
 
 
@@ -59,19 +58,44 @@ def true_belief(
     *, motion: ObservedScrewMotion, direction_degrees: float, line: float
 ) -> ArticulationPrior:
     """
-    :return: A belief in the true axis of a revolute or prismatic ``motion``, with the
-        given spreads.
+    :return: A belief in the true axis of ``motion``, with the given spreads.
     """
-    direction = motion.axis_direction_in_parent
-    if np.linalg.norm(motion.screw_axis.rotation_per_unit_position.to_np()[:3]) > 0:
-        return RevolutePrior(
-            direction=direction,
-            direction_standard_deviation=np.radians(direction_degrees),
-            point=motion.parent_T_connection.to_np()[:3, 3],
-            line_standard_deviation=line,
-        )
-    return PrismaticPrior(
-        direction=direction, direction_standard_deviation=np.radians(direction_degrees)
+    return ArticulationPrior(
+        screw_axis=motion.screw_axis_in_parent,
+        direction_standard_deviation=np.radians(direction_degrees),
+        line_standard_deviation=line,
+    )
+
+
+def hinge_through(
+    *, point: np.ndarray, direction: np.ndarray, direction_degrees: float, line: float
+) -> ArticulationPrior:
+    """
+    :return: A belief that the child turns, without advancing, about the line through
+        ``point`` along the unit ``direction``, both in the parent frame.
+    """
+    return ArticulationPrior(
+        screw_axis=ScrewAxis(
+            rotation_per_unit_position=Vector3(*direction),
+            translation_per_unit_position=Vector3(*np.cross(point, direction)),
+        ),
+        direction_standard_deviation=np.radians(direction_degrees),
+        line_standard_deviation=line,
+    )
+
+
+def slide_along(
+    *, direction: np.ndarray, direction_degrees: float
+) -> ArticulationPrior:
+    """
+    :return: A belief that the child slides along the unit ``direction``, in the parent
+        frame, without turning.
+    """
+    return ArticulationPrior(
+        screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
+            axis=Vector3(*direction)
+        ),
+        direction_standard_deviation=np.radians(direction_degrees),
     )
 
 
@@ -100,7 +124,7 @@ def initial_motion_direction(*, observations: PoseObservations) -> np.ndarray:
 
 
 # %% Priors
-@pytest.mark.parametrize("name", ["revolute", "prismatic"])
+@pytest.mark.parametrize("name", ["revolute", "prismatic", "helical"])
 def test_a_belief_costs_nothing_at_its_own_axis(name: str):
     """
     The screw axis a belief expects has residuals of zero against it.
@@ -118,9 +142,7 @@ def test_tangent_basis_is_orthonormal_and_perpendicular_to_the_direction():
     The residual directions are two orthonormal vectors perpendicular to the belief's
     direction.
     """
-    prior = PrismaticPrior(
-        direction=np.array([0.0, 0.6, 0.8]), direction_standard_deviation=0.1
-    )
+    prior = slide_along(direction=np.array([0.0, 0.6, 0.8]), direction_degrees=5.0)
     basis = prior.tangent_basis
     assert_allclose(basis @ basis.T, np.eye(2), atol=1e-12)
     assert_allclose(basis @ prior.direction, np.zeros(2), atol=1e-12)
@@ -131,17 +153,45 @@ def test_weight_is_the_correlation_time_times_the_calibration_factor():
     A belief counts as much as the observations' correlation time times how much more
     their fits err than predicted.
     """
-    prior = RevolutePrior(
-        direction=np.array([0.0, 0.0, 1.0]),
-        direction_standard_deviation=0.1,
+    prior = hinge_through(
         point=np.zeros(3),
-        line_standard_deviation=0.1,
+        direction=np.array([0.0, 0.0, 1.0]),
+        direction_degrees=5.0,
+        line=0.1,
     )
     errors = np.random.default_rng(0).normal(size=(200, 6))
     assert prior.weight(standardized_errors=errors) == pytest.approx(
         screw_motion_least_squares.correlation_time(errors)
         * prior.calibration.covariance_factor
     )
+
+
+@pytest.mark.parametrize(
+    "name, is_revolute", [("revolute", True), ("prismatic", False), ("helical", True)]
+)
+def test_a_belief_reads_its_kind_and_pitch_from_its_screw_axis(
+    name: str, is_revolute: bool
+):
+    """
+    Whether a belief turns, and its pitch per radian, follow from its screw axis.
+    """
+    motion = screw_motions()[name]
+    prior = true_belief(motion=motion, direction_degrees=5.0, line=0.05)
+    assert prior.is_revolute is is_revolute
+    assert prior.pitch == pytest.approx(
+        float(motion.screw_axis.translation_per_radian.to_np()) if is_revolute else 0.0
+    )
+
+
+def test_a_belief_in_an_unnormalized_screw_axis_raises():
+    """
+    Like a screw axis connection's, a belief's screw axis is normalized.
+    """
+    with pytest.raises(UnnormalizedScrewAxisError):
+        ArticulationPrior(
+            screw_axis=ScrewAxis(rotation_per_unit_position=Vector3(0.0, 0.0, 2.0)),
+            direction_standard_deviation=0.1,
+        )
 
 
 # %% One hypothesis
@@ -251,9 +301,9 @@ def test_a_turning_child_overrules_a_belief_that_it_slides(
     """
     motion = long_motion(name="revolute")
     observations = motion.observe(noise=tracker_noise, seed=4)
-    sliding = PrismaticPrior(
+    sliding = slide_along(
         direction=initial_motion_direction(observations=observations),
-        direction_standard_deviation=np.radians(5.0),
+        direction_degrees=5.0,
     )
     hinge = true_belief(motion=motion, direction_degrees=10.0, line=0.1)
     hypotheses = ScrewMotionHypotheses.from_priors(
@@ -276,11 +326,11 @@ def test_a_sliding_child_overrules_a_belief_that_it_turns(
     sideways = np.cross(direction, [0.0, 0.0, 1.0])
     sideways /= np.linalg.norm(sideways)
     child = observations.parent_T_child_stack[0, :3, 3]
-    hinge = RevolutePrior(
-        direction=np.cross(direction, sideways),
-        direction_standard_deviation=np.radians(5.0),
+    hinge = hinge_through(
         point=child + 0.3 * sideways,
-        line_standard_deviation=0.05,
+        direction=np.cross(direction, sideways),
+        direction_degrees=5.0,
+        line=0.05,
     )
     sliding = true_belief(motion=motion, direction_degrees=10.0, line=0.1)
     hypotheses = ScrewMotionHypotheses.from_priors(
@@ -288,3 +338,27 @@ def test_a_sliding_child_overrules_a_belief_that_it_turns(
     )
     updated_with_growing_observations(hypotheses=hypotheses, observations=observations)
     assert hypotheses.most_likely.prior is sliding
+
+
+def test_the_believed_pitch_tells_a_screw_lid_from_a_hinge_on_its_line(
+    tracker_noise: ObservationNoise,
+):
+    """
+    Of two beliefs in the same line, the one in the true thread is the most likely once
+    the child has advanced, though it is the more confident: the hinge's pitch of zero
+    costs more than the thread's spread does.
+    """
+    motion = long_motion(name="helical")
+    observations = motion.observe(noise=tracker_noise, seed=6)
+    thread = true_belief(motion=motion, direction_degrees=5.0, line=0.05)
+    hinge = hinge_through(
+        point=thread.axis_point,
+        direction=thread.direction,
+        direction_degrees=10.0,
+        line=0.1,
+    )
+    hypotheses = ScrewMotionHypotheses.from_priors(
+        priors=[hinge, thread], noise=tracker_noise
+    )
+    updated_with_growing_observations(hypotheses=hypotheses, observations=observations)
+    assert hypotheses.most_likely.prior is thread

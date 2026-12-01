@@ -415,7 +415,9 @@ A robot that opens a door has to choose where to push long before the door is fu
 starts from nothing: its semantic digital twin usually knows which edge a door is hinged on, or that a
 front is a drawer. That belief is often right, sometimes a little off and sometimes the wrong kind of
 connection altogether. `ScrewMotionHypotheses` keeps the belief, as an `ArticulationPrior` with a small
-spread, next to alternatives of both kinds with a larger one. Each is a `ScrewMotionHypothesis`, refit
+spread, next to alternatives of both kinds with a larger one. A prior holds the believed `ScrewAxis` in
+the parent frame, normalized like a `ScrewAxisConnection`'s, so it believes in a hinge, a drawer or a
+thread alike. Each is a `ScrewMotionHypothesis`, refit
 whenever new poses arrive, and `most_likely` is the one whose fit explains the observations best,
 counting its prior.
 
@@ -425,7 +427,8 @@ hinges on either vertical edge of the door. The poses arrive at 100 Hz while the
 
 ```{code-cell} ipython3
 from semantic_digital_twin.articulation_estimation.hypotheses import ScrewMotionHypotheses
-from semantic_digital_twin.articulation_estimation.priors import PrismaticPrior, RevolutePrior
+from krrood_spatial_math.spatial_types import ScrewAxis
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 
 streamed_door_poses = observed_poses(
     screw_axis=ScrewAxisConnection.create_revolute_screw_axis(axis=Vector3.Z()),
@@ -435,19 +438,28 @@ streamed_door_poses = observed_poses(
     noise=tracker_noise,
     seed=2,
 )
-drawer_belief = PrismaticPrior(
-    direction=np.array([0.0, 1.0, 0.0]), direction_standard_deviation=np.radians(5)
+def vertical_hinge_through(x: float, y: float) -> ScrewAxis:
+    """
+    :return: The screw axis of a turn about the vertical line through (x, y), in the parent frame.
+    """
+    return ScrewAxis(
+        rotation_per_unit_position=Vector3.Z(),
+        translation_per_unit_position=Vector3(y, -x, 0.0),
+    )
+
+
+drawer_belief = ArticulationPrior(
+    screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(axis=Vector3.Y()),
+    direction_standard_deviation=np.radians(5),
 )
-hinge_left = RevolutePrior(
-    direction=np.array([0.0, 0.0, 1.0]),
+hinge_left = ArticulationPrior(
+    screw_axis=vertical_hinge_through(x=0.3, y=-0.4),
     direction_standard_deviation=np.radians(10),
-    point=np.array([0.3, -0.4, 0.9]),
     line_standard_deviation=0.1,
 )
-hinge_right = RevolutePrior(
-    direction=np.array([0.0, 0.0, 1.0]),
+hinge_right = ArticulationPrior(
+    screw_axis=vertical_hinge_through(x=1.1, y=-0.4),
     direction_standard_deviation=np.radians(10),
-    point=np.array([1.1, -0.4, 0.9]),
     line_standard_deviation=0.1,
 )
 names = {id(drawer_belief): "drawer", id(hinge_left): "hinge left", id(hinge_right): "hinge right"}
@@ -527,7 +539,7 @@ The refinement computes it, the logarithm and all derivatives in functions compi
 - **A prior** adds $w \sum_k \frac{\sigma^2}{2} \log\big(1 + (r_k / \sigma)^2\big)$ to the summed loss,
   with $r_k$ the residuals of the screw axis against the belief, each divided by its standard
   deviation, and $\sigma = 5$. For a hinge they are the direction and the line in the two directions
-  across the axis and the pitch, for a drawer the direction the child's origin moves in and the rotation
+  across the axis and the pitch against the believed one, for a drawer the direction the child's origin moves in and the rotation
   per meter. The weight is $w = \tau\,k$, with $\tau = (1 + \phi) / (1 - \phi)$ for the correlation
   $\phi$ of each error with the one before, and $k$ the calibration's covariance factor.
 - **The uncertainty** of the twelve shared numbers is the sandwich

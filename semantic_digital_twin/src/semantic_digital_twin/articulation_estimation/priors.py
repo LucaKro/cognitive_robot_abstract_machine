@@ -7,37 +7,58 @@ count against the observations.
 from __future__ import annotations
 
 # %% Imports
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
 import numpy.typing as npt
+from krrood_spatial_math.spatial_types import ScrewAxis
 
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     UncertaintyCalibration,
 )
+from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
 
 
 # %% The prior
 @dataclass(kw_only=True)
-class ArticulationPrior(ABC):
+class ArticulationPrior:
     """
     A belief about the screw axis of a motion, as normally distributed residuals of the
-    axis against it whose cost grows only logarithmically beyond :attr:`robust_scale`
-    standard deviations, so that observations can overrule a belief that is wrong.
+    axis against :attr:`screw_axis` whose cost grows only logarithmically beyond
+    :attr:`robust_scale` standard deviations, so that observations can overrule it.
     """
 
-    direction: npt.NDArray[np.float64]
+    screw_axis: ScrewAxis
     """
-    The unit direction of the axis a revolute connection turns about, or the one a
-    prismatic connection slides along, in the parent frame.
+    The screw axis the child is believed to move along, in the parent frame and
+    normalized like a
+    :class:`~semantic_digital_twin.world_description.connections.ScrewAxisConnection`'s.
     """
 
     direction_standard_deviation: float
     """
-    The spread of :attr:`direction`, in rad.
+    The spread of the direction the child turns about or, if it does not turn, slides
+    along, in rad.
+    """
+
+    line_standard_deviation: float = 0.05
+    """
+    The spread of the line the child turns about, perpendicular to it, in m; unused if
+    it does not turn.
+    """
+
+    pitch_standard_deviation: float = 0.005
+    """
+    The spread of the advance along the line per radian, in m/rad; unused if the child
+    does not turn.
+    """
+
+    rotation_rate_standard_deviation: float = 0.5
+    """
+    The spread of the child's rotation per meter of sliding around zero, in rad/m;
+    unused if it turns.
     """
 
     robust_scale: float = 5.0
@@ -46,44 +67,85 @@ class ArticulationPrior(ABC):
     logarithmically.
     """
 
-    @property
-    @abstractmethod
+    def __post_init__(self) -> None:
+        """
+        :raises UnnormalizedScrewAxisError: if :attr:`screw_axis` is not normalized.
+        """
+        if not self.screw_axis.is_normalized:
+            raise UnnormalizedScrewAxisError(screw_axis=self.screw_axis)
+
+    @cached_property
+    def screw_axis_entries(self) -> npt.NDArray[np.float64]:
+        """
+        The entries of :attr:`screw_axis`, its rotation then its translation per unit of
+        position.
+        """
+        return np.asarray(self.screw_axis.to_np(), dtype=np.float64).ravel()[:6]
+
+    @cached_property
     def is_revolute(self) -> bool:
         """
-        Whether the belief is a revolute connection rather than a prismatic one.
+        Whether the child is believed to turn, about a line with any pitch, rather than
+        only to slide.
         """
+        return bool(self.screw_axis.turns_body())
 
-    @property
-    @abstractmethod
+    @cached_property
+    def direction(self) -> npt.NDArray[np.float64]:
+        """
+        The unit direction the child turns about or, if it does not turn, slides along.
+        """
+        rotation, translation = self.screw_axis_entries[:3], self.screw_axis_entries[3:]
+        if self.is_revolute:
+            return rotation / np.linalg.norm(rotation)
+        return translation / np.linalg.norm(translation)
+
+    @cached_property
     def axis_point(self) -> npt.NDArray[np.float64]:
         """
-        A point on the axis a revolute connection turns about, in the parent frame; zero
-        for a prismatic connection, whose axis has no place.
+        The point of the line the child turns about that is closest to the origin; zero
+        if it does not turn, as its axis then has no line.
         """
+        if not self.is_revolute:
+            return np.zeros(3)
+        rotation, translation = self.screw_axis_entries[:3], self.screw_axis_entries[3:]
+        return np.cross(rotation, translation) / (rotation @ rotation)
+
+    @cached_property
+    def pitch(self) -> float:
+        """
+        The advance along the line per radian, in m/rad; zero if the child does not
+        turn.
+        """
+        if not self.is_revolute:
+            return 0.0
+        rotation, translation = self.screw_axis_entries[:3], self.screw_axis_entries[3:]
+        return float(rotation @ translation / (rotation @ rotation))
 
     @property
-    @abstractmethod
     def standard_deviations(self) -> npt.NDArray[np.float64]:
         """
         The spreads of the direction in rad, of the line in m, of the pitch in m/rad and
-        of the rotation per meter of sliding in rad/m, shape (4,).
+        of the rotation per meter of sliding in rad/m.
         """
+        return np.array(
+            [
+                self.direction_standard_deviation,
+                self.line_standard_deviation,
+                self.pitch_standard_deviation,
+                self.rotation_rate_standard_deviation,
+            ]
+        )
 
     @property
-    @abstractmethod
     def calibration(self) -> UncertaintyCalibration:
         """
         How much more a fit of this kind of motion errs than its covariance predicts,
         see :meth:`weight`.
         """
-
-    @property
-    @abstractmethod
-    def screw_axis_entries(self) -> npt.NDArray[np.float64]:
-        """
-        The screw axis the belief expects, its rotation then its translation per unit of
-        position.
-        """
+        if self.is_revolute:
+            return UncertaintyCalibration.axis_line_on_motion_capture()
+        return UncertaintyCalibration.sliding_direction_on_motion_capture()
 
     @cached_property
     def tangent_basis(self) -> npt.NDArray[np.float64]:
@@ -112,6 +174,7 @@ class ArticulationPrior(ABC):
             self.is_revolute,
             self.direction,
             self.axis_point,
+            self.pitch,
             self.tangent_basis,
             self.standard_deviations,
             child_point,
@@ -130,91 +193,3 @@ class ArticulationPrior(ABC):
             screw_motion_least_squares.correlation_time(standardized_errors)
             * self.calibration.covariance_factor
         )
-
-
-@dataclass(kw_only=True)
-class RevolutePrior(ArticulationPrior):
-    """
-    The belief that the child turns about a line, with little advance along it.
-    """
-
-    point: npt.NDArray[np.float64]
-    """
-    A point on the line, in the parent frame.
-    """
-
-    line_standard_deviation: float
-    """
-    The spread of the line perpendicular to it, in m.
-    """
-
-    pitch_standard_deviation: float = 0.005
-    """
-    The spread of the advance along the line per radian around zero, in m/rad.
-    """
-
-    @property
-    def is_revolute(self) -> bool:
-        return True
-
-    @property
-    def axis_point(self) -> npt.NDArray[np.float64]:
-        return self.point
-
-    @property
-    def standard_deviations(self) -> npt.NDArray[np.float64]:
-        return np.array(
-            [
-                self.direction_standard_deviation,
-                self.line_standard_deviation,
-                self.pitch_standard_deviation,
-                1.0,
-            ]
-        )
-
-    @property
-    def calibration(self) -> UncertaintyCalibration:
-        return UncertaintyCalibration.axis_line_on_motion_capture()
-
-    @property
-    def screw_axis_entries(self) -> npt.NDArray[np.float64]:
-        return np.concatenate([self.direction, np.cross(self.point, self.direction)])
-
-
-@dataclass(kw_only=True)
-class PrismaticPrior(ArticulationPrior):
-    """
-    The belief that the child slides along a direction without turning.
-    """
-
-    rotation_rate_standard_deviation: float = 0.5
-    """
-    The spread of the child's rotation per meter of sliding around zero, in rad/m.
-    """
-
-    @property
-    def is_revolute(self) -> bool:
-        return False
-
-    @property
-    def axis_point(self) -> npt.NDArray[np.float64]:
-        return np.zeros(3)
-
-    @property
-    def standard_deviations(self) -> npt.NDArray[np.float64]:
-        return np.array(
-            [
-                self.direction_standard_deviation,
-                1.0,
-                1.0,
-                self.rotation_rate_standard_deviation,
-            ]
-        )
-
-    @property
-    def calibration(self) -> UncertaintyCalibration:
-        return UncertaintyCalibration.sliding_direction_on_motion_capture()
-
-    @property
-    def screw_axis_entries(self) -> npt.NDArray[np.float64]:
-        return np.concatenate([np.zeros(3), self.direction])

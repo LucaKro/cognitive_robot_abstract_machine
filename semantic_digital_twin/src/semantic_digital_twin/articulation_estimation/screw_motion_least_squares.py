@@ -594,16 +594,17 @@ def prior_residuals(
     is_revolute: bool,
     direction: npt.NDArray[np.float64],
     point: npt.NDArray[np.float64],
+    pitch: float,
     tangent_basis: npt.NDArray[np.float64],
     standard_deviations: npt.NDArray[np.float64],
     child_point: npt.NDArray[np.float64],
     out: npt.NDArray[np.float64],
 ) -> None:
     """
-    Writes the five residuals of the screw axis against a prior, each divided by its
-    standard deviation (see :class:`ArticulationPrior`): for a revolute prior the
-    direction and the line in the two directions of ``tangent_basis``, and the pitch; for
-    a prismatic one the child point's direction of motion, and the rotation per meter.
+    Writes the five residuals of the screw axis against a prior over their standard
+    deviations (see :class:`ArticulationPrior`): if it turns, the direction and line
+    along ``tangent_basis`` and the pitch less ``pitch``; else the direction the child
+    point moves in and the rotation per meter.
     """
     rotation = screw_axis[:3]
     translation = screw_axis[3:]
@@ -624,7 +625,9 @@ def prior_residuals(
             out[2 + index] = (tangent_basis[index] @ line_offset) / standard_deviations[
                 1
             ]
-        out[4] = (rotation @ translation) / squared_norm / standard_deviations[2]
+        out[4] = (
+            (rotation @ translation) / squared_norm - pitch
+        ) / standard_deviations[2]
         return
     velocity = translation + np.cross(rotation, child_point)
     speed = np.sqrt(velocity @ velocity)
@@ -644,6 +647,7 @@ def prior_cost(
     is_revolute: bool,
     direction: npt.NDArray[np.float64],
     point: npt.NDArray[np.float64],
+    pitch: float,
     tangent_basis: npt.NDArray[np.float64],
     standard_deviations: npt.NDArray[np.float64],
     child_point: npt.NDArray[np.float64],
@@ -659,6 +663,7 @@ def prior_cost(
         is_revolute,
         direction,
         point,
+        pitch,
         tangent_basis,
         standard_deviations,
         child_point,
@@ -675,6 +680,7 @@ def add_prior_equations(
     is_revolute: bool,
     direction: npt.NDArray[np.float64],
     point: npt.NDArray[np.float64],
+    pitch: float,
     tangent_basis: npt.NDArray[np.float64],
     standard_deviations: npt.NDArray[np.float64],
     child_point: npt.NDArray[np.float64],
@@ -698,6 +704,7 @@ def add_prior_equations(
         is_revolute,
         direction,
         point,
+        pitch,
         tangent_basis,
         standard_deviations,
         child_point,
@@ -711,6 +718,7 @@ def add_prior_equations(
             is_revolute,
             direction,
             point,
+            pitch,
             tangent_basis,
             standard_deviations,
             child_point,
@@ -722,6 +730,7 @@ def add_prior_equations(
             is_revolute,
             direction,
             point,
+            pitch,
             tangent_basis,
             standard_deviations,
             child_point,
@@ -759,6 +768,7 @@ def summed_cost(
     is_revolute: bool,
     prior_direction: npt.NDArray[np.float64],
     prior_point: npt.NDArray[np.float64],
+    prior_pitch: float,
     prior_tangent_basis: npt.NDArray[np.float64],
     prior_standard_deviations: npt.NDArray[np.float64],
     child_point: npt.NDArray[np.float64],
@@ -788,6 +798,7 @@ def summed_cost(
             is_revolute,
             prior_direction,
             prior_point,
+            prior_pitch,
             prior_tangent_basis,
             prior_standard_deviations,
             child_point,
@@ -816,6 +827,7 @@ def refine(
     is_revolute: bool,
     prior_direction: npt.NDArray[np.float64],
     prior_point: npt.NDArray[np.float64],
+    prior_pitch: float,
     prior_tangent_basis: npt.NDArray[np.float64],
     prior_standard_deviations: npt.NDArray[np.float64],
     child_point: npt.NDArray[np.float64],
@@ -860,6 +872,7 @@ def refine(
             is_revolute,
             prior_direction,
             prior_point,
+            prior_pitch,
             prior_tangent_basis,
             prior_standard_deviations,
             child_point,
@@ -911,6 +924,7 @@ def refine(
                 is_revolute,
                 prior_direction,
                 prior_point,
+                prior_pitch,
                 prior_tangent_basis,
                 prior_standard_deviations,
                 child_point,
@@ -957,6 +971,7 @@ def refine(
                     is_revolute,
                     prior_direction,
                     prior_point,
+                    prior_pitch,
                     prior_tangent_basis,
                     prior_standard_deviations,
                     child_point,

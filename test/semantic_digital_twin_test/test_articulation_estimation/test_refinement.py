@@ -17,11 +17,12 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
-from semantic_digital_twin.articulation_estimation.priors import RevolutePrior
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.refinement import (
     ScrewMotionRefinement,
     SoftL1Loss,
 )
+from krrood_spatial_math.spatial_types import ScrewAxis, Vector3
 from .test_articulation_estimation import screw_motions
 
 
@@ -336,10 +337,9 @@ def test_a_prior_pulls_the_fit_of_few_observations_towards_it(
     )
     observations = motion.observe(noise=noise, seed=3)
     direction = motion.axis_direction_in_parent
-    prior = RevolutePrior(
-        direction=direction,
+    prior = ArticulationPrior(
+        screw_axis=motion.screw_axis_in_parent,
         direction_standard_deviation=np.radians(5.0),
-        point=motion.parent_T_connection.to_np()[:3, 3],
         line_standard_deviation=0.05,
     )
     starts = [
@@ -382,10 +382,15 @@ def test_the_summed_loss_adds_the_weighted_prior_cost(tracker_noise: Observation
     """
     observations = screw_motions()["revolute"].observe(noise=tracker_noise, seed=6)
     parameters = perturbed_guess(observations=observations, noise=tracker_noise)
-    prior = RevolutePrior(
-        direction=np.array([0.0, 0.6, 0.8]),
+    direction = np.array([0.0, 0.6, 0.8])
+    prior = ArticulationPrior(
+        screw_axis=ScrewAxis(
+            rotation_per_unit_position=Vector3(*direction),
+            translation_per_unit_position=Vector3(
+                *np.cross([0.1, 0.2, 0.3], direction)
+            ),
+        ),
         direction_standard_deviation=0.1,
-        point=np.array([0.1, 0.2, 0.3]),
         line_standard_deviation=0.05,
     )
     without = ScrewMotionRefinement(

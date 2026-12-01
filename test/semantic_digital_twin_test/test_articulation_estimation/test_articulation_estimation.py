@@ -109,6 +109,23 @@ class ObservedScrewMotion:
             @ self.screw_axis.unit_direction.to_np()[:3]
         )
 
+    @property
+    def screw_axis_in_parent(self) -> ScrewAxis:
+        """
+        The screw axis in the parent frame: its rotation turned, and its translation
+        turned and moved by the connection frame's offset, as for any twist.
+        """
+        transformation = self.parent_T_connection.to_np()
+        rotation_matrix, offset = transformation[:3, :3], transformation[:3, 3]
+        entries = self.screw_axis.to_np()
+        rotation = rotation_matrix @ entries[:3]
+        return ScrewAxis(
+            rotation_per_unit_position=Vector3(*rotation),
+            translation_per_unit_position=Vector3(
+                *(rotation_matrix @ entries[3:6] + np.cross(offset, rotation))
+            ),
+        )
+
     def distance_from_axis(self, *, point: Point3) -> float:
         """
         :return: How far ``point``, in the parent frame, lies from the screw axis.

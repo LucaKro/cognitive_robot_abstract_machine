@@ -335,6 +335,7 @@ class ScrewMotionRefinement:
             is_revolute=self.prior.is_revolute,
             direction=self.prior.direction,
             axis_point=self.prior.axis_point,
+            pitch=self.prior.pitch,
             tangent_basis=self.prior.tangent_basis,
             standard_deviations=self.prior.standard_deviations,
             child_point=child_point,
@@ -359,7 +360,7 @@ class PriorTerm:
 
     is_revolute: bool
     """
-    Whether the prior is on a revolute rather than a prismatic connection.
+    See :attr:`ArticulationPrior.is_revolute`.
     """
 
     direction: npt.NDArray[np.float64]
@@ -370,6 +371,11 @@ class PriorTerm:
     axis_point: npt.NDArray[np.float64]
     """
     See :attr:`ArticulationPrior.axis_point`.
+    """
+
+    pitch: float
+    """
+    See :attr:`ArticulationPrior.pitch`.
     """
 
     tangent_basis: npt.NDArray[np.float64]
@@ -409,6 +415,7 @@ class PriorTerm:
             is_revolute=False,
             direction=np.zeros(3),
             axis_point=np.zeros(3),
+            pitch=0.0,
             tangent_basis=np.zeros((2, 3)),
             standard_deviations=np.ones(4),
             child_point=child_point,
@@ -423,6 +430,7 @@ class PriorTerm:
         bool,
         npt.NDArray[np.float64],
         npt.NDArray[np.float64],
+        float,
         npt.NDArray[np.float64],
         npt.NDArray[np.float64],
         npt.NDArray[np.float64],
@@ -439,6 +447,7 @@ class PriorTerm:
             self.is_revolute,
             self.direction,
             self.axis_point,
+            self.pitch,
             self.tangent_basis,
             self.standard_deviations,
             self.child_point,
