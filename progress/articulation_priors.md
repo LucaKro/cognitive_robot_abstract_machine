@@ -25,3 +25,5 @@ Goal met in scratch. Luca 12-01: numba OK as dependency; belief/alternatives int
 12-01: 100-pose budget (stride doubles) = no accuracy loss, update 3.4 ms p50 / 22.5 max serial, 1.9/15 parallel.
 Hoi! dataset (CVPR 2026, gripper @1 kHz + annotated axes; scratch dl_hoi/, hoi_*.py): handle direction 5-6 deg p50
 at 10 %; context-built set sim (ctx_sim.py): ~3 deg, true type 87-98 % at 10 %. RBO drawer tail = RBO-specific.
+Re-checked on Hoi!: selection rule, thin 3, budget hold. Adopted fixed noise per sensor (oracle full-fit noise was
+unrealistic; costs little). Discarded: online noise, swivel-axis rotation down-weighting (fastrefine_aniso.py).
