@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from typing_extensions import Any
+from typing_extensions import Any, Generic, TypeVar
 
+from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
     IsSemanticRelationship,
@@ -24,6 +25,13 @@ from krrood.formal_ontology.semantic_relationship import (
 class IsComponentRelationship(IsSemanticRelationship):
     """
     Marks a field as holding a component of a document.
+    """
+
+
+@dataclass(kw_only=True)
+class IsEditorialComponentRelationship(IsComponentRelationship):
+    """
+    Marks a field as holding a component of a document that its editors added.
     """
 
 
@@ -80,11 +88,60 @@ class Author:
     """
 
 
-# %% Document
+# %% Owner classes
+
+TComponentRelationship = TypeVar(
+    "TComponentRelationship",
+    bound=IsComponentRelationship,
+    default=IsComponentRelationship,
+)
+TAuthorshipRelationship = TypeVar(
+    "TAuthorshipRelationship",
+    bound=IsAuthorshipRelationship,
+    default=IsAuthorshipRelationship,
+)
 
 
 @dataclass(eq=False, kw_only=True)
-class Report(HasSemanticRelationships):
+class HasComponents(
+    HasSemanticRelationships, Generic[TComponentRelationship], SubClassSafeGeneric
+):
+    """
+    Owner class of the component relationship: a document with components.
+    """
+
+    def add_component(self, *, component: Any, field_name: str = "") -> None:
+        """
+        Add ``component`` to the component field that accepts it.
+
+        :param component: The component to add.
+        :param field_name: The name of the component field to add it to.
+        """
+        relationship_type = self.get_type_of_generic_parameter(
+            parameter=TComponentRelationship
+        )
+        wrapped_field = self._choose_field_for_entity(
+            entity=component,
+            relationship_type=relationship_type,
+            field_name=field_name,
+        )
+        self._store_in_field(entity=component, wrapped_field=wrapped_field)
+
+
+@dataclass(eq=False, kw_only=True)
+class HasAuthors(
+    HasSemanticRelationships, Generic[TAuthorshipRelationship], SubClassSafeGeneric
+):
+    """
+    Owner class of the authorship relationship: a document with authors.
+    """
+
+
+# %% Documents
+
+
+@dataclass(eq=False, kw_only=True)
+class Report(HasComponents, HasAuthors):
     """
     A document with components and authors.
     """
@@ -117,16 +174,31 @@ class Report(HasSemanticRelationships):
     The people who wrote the report.
     """
 
-    def add_component(self, *, component: Any, field_name: str = "") -> None:
-        """
-        Add ``component`` to the component field that accepts it.
 
-        :param component: The component to add.
-        :param field_name: The name of the component field to add it to.
-        """
-        wrapped_field = self._choose_field_for_entity(
-            entity=component,
-            relationship_type=IsComponentRelationship,
-            field_name=field_name,
-        )
-        self._store_in_field(entity=component, wrapped_field=wrapped_field)
+@dataclass(eq=False, kw_only=True)
+class EditedVolume(HasComponents[IsEditorialComponentRelationship]):
+    """
+    A document whose components are all added by its editors, but whose title field is
+    marked with the broader component relationship.
+    """
+
+    title: Title | None = field(
+        default=None, metadata=IsComponentRelationship().as_dict()
+    )
+    """
+    The title of the volume.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class Memo:
+    """
+    A document with an author field, but without the owner class of authorship.
+    """
+
+    author: Author | None = field(
+        default=None, metadata=IsAuthorshipRelationship().as_dict()
+    )
+    """
+    The person who wrote the memo.
+    """

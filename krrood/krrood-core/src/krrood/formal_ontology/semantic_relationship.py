@@ -3,7 +3,8 @@ The semantic relationships of an object to the entities held in its fields, such
 parts of a whole or the qualities of a thing.
 
 Each kind of relationship marks its fields with its own subclass of
-:class:`IsSemanticRelationship`.
+:class:`IsSemanticRelationship`, and a class with such fields inherits the owner class
+of that kind, which binds the kind as a type parameter.
 """
 
 from __future__ import annotations
@@ -12,16 +13,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from typing_extensions import TYPE_CHECKING, Any
+from typing_extensions import TYPE_CHECKING, Any, TypeVar
 
 from krrood.class_diagrams.class_diagram import WrappedClass
 from krrood.formal_ontology.exceptions import (
     NoFieldAcceptsEntity,
+    RelationshipFieldWithoutOwner,
     SeveralFieldsAcceptEntity,
     UnknownSemanticRelationshipField,
 )
 from krrood.patterns.field_metadata import FieldMetadata
 from krrood.patterns.mixin import Mixin
+from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 
 if TYPE_CHECKING:
     from krrood.class_diagrams.wrapped_field import WrappedField
@@ -39,19 +42,64 @@ class IsSemanticRelationship(FieldMetadata):
     Each kind of relationship is a subclass.
     """
 
+    @classmethod
+    def check_that_marked_fields_are_owned(cls, *, clazz: type) -> None:
+        """
+        :param clazz: The class whose fields are checked.
+        :raises RelationshipFieldWithoutOwner: If a field of ``clazz`` is marked with a
+            kind of relationship, of this kind or a narrower one, that no owner class
+            of ``clazz`` binds, nor a broader kind of it.
+        """
+        owned_relationship_types = (
+            clazz.owned_relationship_types()
+            if issubclass(clazz, HasSemanticRelationships)
+            else []
+        )
+        for wrapped_field in WrappedClass(clazz=clazz).fields_with_metadata(
+            metadata_type=cls
+        ):
+            relationship_type = type(
+                cls.attached_to_wrapped_field(wrapped_field=wrapped_field)
+            )
+            if not any(
+                issubclass(relationship_type, owned_relationship_type)
+                for owned_relationship_type in owned_relationship_types
+            ):
+                raise RelationshipFieldWithoutOwner(
+                    clazz=clazz,
+                    field_name=wrapped_field.field.name,
+                    relationship_type=relationship_type,
+                    owned_relationship_types=owned_relationship_types,
+                )
+
 
 # %% Relationships
 
 
 @dataclass(eq=False, kw_only=True)
-class HasSemanticRelationships(Mixin):
+class HasSemanticRelationships(SubClassSafeGeneric, Mixin):
     """
-    Base for dataclasses related to entities through fields marked with a kind of
-    :class:`IsSemanticRelationship`.
+    Base of the owner classes of the kinds of semantic relationship, each declaring a
+    type parameter bound to :class:`IsSemanticRelationship` for its kind.
 
-    An object can have several kinds of relationship at once, such as the parts and the
-    qualities of a fruit, so each method takes the kind it is about.
+    An object can have several kinds at once, such as the parts and the qualities of a
+    fruit, so each method takes the kind it is about.
     """
+
+    @classmethod
+    def owned_relationship_types(cls) -> list[type[IsSemanticRelationship]]:
+        """
+        :return: The kinds of relationship the owner classes of this class bind, one per
+            owner class.
+        """
+        return [
+            cls.get_type_of_generic_parameter(parameter=parameter)
+            for base in cls.__mro__
+            for parameter in vars(base).get("__parameters__", ())
+            if isinstance(parameter, TypeVar)
+            and isinstance(parameter.__bound__, type)
+            and issubclass(parameter.__bound__, IsSemanticRelationship)
+        ]
 
     @classmethod
     def semantic_relationship_fields(

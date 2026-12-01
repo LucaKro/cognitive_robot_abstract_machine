@@ -10,9 +10,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from typing_extensions import TYPE_CHECKING, Any
+from typing_extensions import TYPE_CHECKING, Any, Generic, TypeVar
 
 from krrood.patterns.mixin import Mixin
+from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
     IsSemanticRelationship,
@@ -37,12 +38,25 @@ class IsPartWholeRelationship(IsSemanticRelationship):
 
 # %% Wholes
 
+TPartWholeRelationship = TypeVar(
+    "TPartWholeRelationship",
+    bound=IsPartWholeRelationship,
+    default=IsPartWholeRelationship,
+)
+
 
 @dataclass(eq=False, kw_only=True)
-class HasParts(HasSemanticRelationships, Mixin):
+class HasParts(
+    HasSemanticRelationships,
+    Generic[TPartWholeRelationship],
+    SubClassSafeGeneric,
+    Mixin,
+):
     """
-    Base for wholes: objects whose fields marked with :class:`IsPartWholeRelationship`
-    hold their parts.
+    Owner class of the part-whole relationship: wholes, whose part-whole relationship
+    fields hold their parts.
+
+    A domain that narrows the kind binds it once, in a subclass its own wholes inherit.
     """
 
     def add(self, *, part: Any, field_name: str = "") -> None:
@@ -62,7 +76,9 @@ class HasParts(HasSemanticRelationships, Mixin):
         """
         wrapped_field = self._choose_field_for_entity(
             entity=part,
-            relationship_type=IsPartWholeRelationship,
+            relationship_type=self.get_type_of_generic_parameter(
+                parameter=TPartWholeRelationship
+            ),
             field_name=field_name,
         )
         self._attach_part(part=part, wrapped_field=wrapped_field)
@@ -82,4 +98,8 @@ class HasParts(HasSemanticRelationships, Mixin):
         """
         :return: The parts of this whole, from all of its part-whole relationship fields.
         """
-        return self.related_entities(relationship_type=IsPartWholeRelationship)
+        return self.related_entities(
+            relationship_type=self.get_type_of_generic_parameter(
+                parameter=TPartWholeRelationship
+            )
+        )

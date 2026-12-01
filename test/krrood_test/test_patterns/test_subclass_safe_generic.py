@@ -833,6 +833,48 @@ def test_sibling_classes_each_read_back_their_own_binding():
     assert TextContainer.get_type_of_generic_parameter(parameter=ContentType) is str
 
 
+def test_a_parameter_nothing_bound_reads_back_its_default():
+    """
+    A parameter with a default is bound to it in every class that binds nothing else,
+    the subclasses of the generic class included.
+    """
+    ContentType = TypeVar("ContentType", default=str)
+
+    @dataclass(kw_only=True)
+    class Container(Generic[ContentType], SubClassSafeGeneric):
+        content: ContentType
+
+    @dataclass(kw_only=True)
+    class PlainContainer(Container):
+        pass
+
+    assert Container.get_type_of_generic_parameter(parameter=ContentType) is str
+    assert PlainContainer.get_type_of_generic_parameter(parameter=ContentType) is str
+
+
+def test_a_binding_takes_precedence_over_the_default():
+    """
+    A class that binds a parameter with a default reads back its own binding, and so do
+    its subclasses.
+    """
+    ContentType = TypeVar("ContentType", default=str)
+
+    @dataclass(kw_only=True)
+    class Container(Generic[ContentType], SubClassSafeGeneric):
+        content: ContentType
+
+    @dataclass(kw_only=True)
+    class NumberContainer(Container[int]):
+        pass
+
+    @dataclass(kw_only=True)
+    class CountingContainer(NumberContainer):
+        pass
+
+    assert NumberContainer.get_type_of_generic_parameter(parameter=ContentType) is int
+    assert CountingContainer.get_type_of_generic_parameter(parameter=ContentType) is int
+
+
 def test_a_bound_type_is_looked_up_once_per_class_and_parameter(monkeypatch):
     """
     Reading a binding again returns the type found the first time, without resolving the
