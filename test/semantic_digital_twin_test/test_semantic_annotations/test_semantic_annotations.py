@@ -10,6 +10,8 @@ from krrood.adapters.json_serializer import from_json, to_json
 from krrood.entity_query_language.core.base_expressions import SymbolicExpression
 from krrood.entity_query_language.explanation.explanation import explain_inference
 from krrood.entity_query_language.factories import entity, variable, in_, inference, an
+from krrood.formal_ontology.semantic_relationship import IsSemanticRelationship
+from krrood.utils import recursive_subclasses
 from krrood.entity_query_language.verbalization.pipeline import (
     verbalize_expression,
     VerbalizationPipeline,
@@ -808,3 +810,19 @@ def test_an_annotation_is_identified_by_what_its_fields_hold_after_they_change()
         public_entity_list=[first_body, second_body]
     )
     assert annotation != TestSemanticAnnotation(public_entity_list=[first_body])
+
+
+# %% semantic relationship owners
+
+
+@pytest.mark.parametrize(
+    "annotation_type",
+    recursive_subclasses(SemanticAnnotation),
+    ids=lambda annotation_type: annotation_type.__qualname__,
+)
+def test_every_marked_field_of_an_annotation_is_owned(annotation_type):
+    """
+    Every field of an annotation marked with a kind of semantic relationship belongs to
+    an owner class of that kind the annotation inherits.
+    """
+    IsSemanticRelationship.check_that_marked_fields_are_owned(clazz=annotation_type)

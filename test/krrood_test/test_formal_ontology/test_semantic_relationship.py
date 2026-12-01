@@ -11,14 +11,20 @@ import pytest
 
 from krrood.formal_ontology.exceptions import (
     NoFieldAcceptsEntity,
+    RelationshipFieldWithoutOwner,
     SeveralFieldsAcceptEntity,
     UnknownSemanticRelationshipField,
 )
+from krrood.formal_ontology.semantic_relationship import IsSemanticRelationship
 
 from ..dataset.semantic_relationships import (
     Appendix,
     Author,
+    EditedVolume,
+    IsAuthorshipRelationship,
     IsComponentRelationship,
+    IsEditorialComponentRelationship,
+    Memo,
     Report,
     Section,
     Title,
@@ -147,3 +153,39 @@ def test_a_field_name_of_another_kind_of_relationship_is_refused():
 
     with pytest.raises(UnknownSemanticRelationshipField):
         report.add_component(component=Title(text="Results"), field_name="authors")
+
+
+# %% Owner classes
+
+
+def test_a_class_owns_the_kinds_its_owner_classes_bind_or_default_to():
+    """
+    A report inherits the owner classes of components and of authorship without binding
+    them, so it owns their default kinds; an edited volume binds a narrower kind.
+    """
+    assert Report.owned_relationship_types() == [
+        IsComponentRelationship,
+        IsAuthorshipRelationship,
+    ]
+    assert EditedVolume.owned_relationship_types() == [IsEditorialComponentRelationship]
+
+
+def test_a_class_whose_marked_fields_are_all_owned_passes_the_check():
+    IsSemanticRelationship.check_that_marked_fields_are_owned(clazz=Report)
+
+
+def test_a_field_whose_kind_the_class_owns_no_owner_class_of_is_refused():
+    """
+    A memo marks its author field without inheriting the owner class of authorship.
+    """
+    with pytest.raises(RelationshipFieldWithoutOwner):
+        IsSemanticRelationship.check_that_marked_fields_are_owned(clazz=Memo)
+
+
+def test_a_field_broader_than_the_kind_its_owner_class_binds_is_refused():
+    """
+    An edited volume owns only editorial components, but marks its title as a component
+    of any kind.
+    """
+    with pytest.raises(RelationshipFieldWithoutOwner):
+        IsSemanticRelationship.check_that_marked_fields_are_owned(clazz=EditedVolume)

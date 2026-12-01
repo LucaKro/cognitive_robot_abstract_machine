@@ -136,3 +136,49 @@ class SeveralFieldsAcceptEntity(DataclassException):
 
     def suggest_correction(self) -> str:
         return f"Pass field_name to choose one of {', '.join(self.field_names)}."
+
+
+@dataclass(kw_only=True)
+class RelationshipFieldWithoutOwner(DataclassException):
+    """
+    Raised when a field is marked with a kind of semantic relationship, but its class
+    does not inherit an owner class of that kind, so the methods of the kind do not see
+    the field.
+    """
+
+    clazz: type
+    """
+    The class declaring or inheriting the field.
+    """
+
+    field_name: str
+    """
+    The name of the marked field.
+    """
+
+    relationship_type: type[IsSemanticRelationship]
+    """
+    The kind of relationship the field is marked with.
+    """
+
+    owned_relationship_types: list[type[IsSemanticRelationship]]
+    """
+    The kinds of relationship the owner classes of the class bind.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.clazz.__name__}.{self.field_name} is marked "
+            f"{self.relationship_type.__name__}, but no owner class of "
+            f"{self.clazz.__name__} binds that kind of relationship or a broader one."
+        )
+
+    def suggest_correction(self) -> str:
+        owned = ", ".join(
+            relationship_type.__name__
+            for relationship_type in self.owned_relationship_types
+        )
+        return (
+            f"Inherit the owner class of {self.relationship_type.__name__}, or mark the "
+            f"field with a kind the class owns ({owned or 'none'})."
+        )
