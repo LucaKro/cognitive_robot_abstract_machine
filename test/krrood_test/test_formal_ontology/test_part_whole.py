@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from krrood.patterns.exceptions import NoFieldAcceptsEntity
+from krrood.formal_ontology.exceptions import NoFieldAcceptsEntity
 
 from ..dataset.part_whole import Caption, Column, Table, TableThatAttachesItsColumns
 

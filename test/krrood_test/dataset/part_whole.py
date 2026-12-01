@@ -1,5 +1,5 @@
 """
-Tables whose fields hold their parts, for the tests of :mod:`krrood.patterns.part_whole`.
+Tables whose fields hold their parts, for the tests of :mod:`krrood.formal_ontology.part_whole`.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from typing_extensions import TYPE_CHECKING, Any
 
-from krrood.patterns.part_whole import HasParts, IsPartWholeRelationship
+from krrood.formal_ontology.part_whole import HasParts, IsPartWholeRelationship
 
 if TYPE_CHECKING:
     from krrood.class_diagrams.wrapped_field import WrappedField

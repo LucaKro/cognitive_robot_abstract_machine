@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from krrood.patterns.part_whole import IsPartWholeRelationship
+from krrood.formal_ontology.part_whole import IsPartWholeRelationship
 
 # %% Relationship marker
 

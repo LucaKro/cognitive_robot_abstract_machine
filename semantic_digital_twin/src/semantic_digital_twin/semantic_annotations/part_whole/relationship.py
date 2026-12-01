@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing_extensions import TYPE_CHECKING
 
 from krrood.patterns.mixin import Mixin
-from krrood.patterns.part_whole import HasParts
+from krrood.formal_ontology.part_whole import HasParts
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasRootKinematicStructureEntity,
 )

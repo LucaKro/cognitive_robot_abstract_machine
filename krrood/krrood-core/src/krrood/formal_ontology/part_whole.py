@@ -1,6 +1,7 @@
 """
-The part-whole relationship: wholes whose fields hold their parts, such as the title and
-sections of a report or the cells of a table column.
+The part-whole relationship of mereology :cite:p:`simons1987parts`: wholes whose fields
+hold their parts, such as the title and sections of a report or the cells of a table
+column.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from typing_extensions import TYPE_CHECKING, Any
 
 from krrood.patterns.mixin import Mixin
-from krrood.patterns.semantic_relationship import (
+from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
     IsSemanticRelationship,
 )
@@ -28,8 +29,9 @@ class IsPartWholeRelationship(IsSemanticRelationship):
     """
     Marks a field as holding a *part* of its owner (the part-whole relation).
 
-    Subclasses describe how a part relates to its whole in a domain; a field marked with
-    one of them is a part-whole relationship field as well.
+    Subclasses tell kinds of part-whole relation apart :cite:p:`winston1987taxonomy`, or
+    describe how a part relates to its whole in a domain; a field marked with one of
+    them is a part-whole relationship field as well.
     """
 
 
