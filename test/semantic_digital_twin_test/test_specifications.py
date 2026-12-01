@@ -16,7 +16,7 @@ from typing_extensions import Self
 
 from krrood.patterns.classproperty import classproperty
 from krrood.utils import recursive_subclasses
-from krrood.patterns.exceptions import (
+from krrood.formal_ontology.exceptions import (
     UnknownSemanticRelationshipField,
 )
 from semantic_digital_twin.specifications.base import SpawnSpecification

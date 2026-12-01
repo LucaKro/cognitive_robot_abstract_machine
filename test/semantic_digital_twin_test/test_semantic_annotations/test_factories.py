@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from krrood.random_events.product_algebra import Event
-from krrood.patterns.exceptions import (
+from krrood.formal_ontology.exceptions import (
     NoFieldAcceptsEntity,
     SeveralFieldsAcceptEntity,
     UnknownSemanticRelationshipField,

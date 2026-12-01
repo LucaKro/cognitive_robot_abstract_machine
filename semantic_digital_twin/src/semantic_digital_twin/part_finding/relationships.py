@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from krrood.class_diagrams.wrapped_field import WrappedField
 from krrood.entity_query_language.utils import camel_case_to_words
 
-from krrood.patterns.exceptions import (
+from krrood.formal_ontology.exceptions import (
     UnknownSemanticRelationshipField,
 )
 from semantic_digital_twin.exceptions import (
