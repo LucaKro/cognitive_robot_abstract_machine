@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import pytest
 from krrood.random_events.interval import Bound, SimpleInterval
 
-from semantic_digital_twin.exceptions import (
+from krrood.patterns.exceptions import (
     NoFieldAcceptsEntity,
     SeveralFieldsAcceptEntity,
 )

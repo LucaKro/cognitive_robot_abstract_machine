@@ -9,12 +9,12 @@ import numpy as np
 import pytest
 
 from krrood.random_events.product_algebra import Event
-from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
-from semantic_digital_twin.exceptions import (
+from krrood.patterns.exceptions import (
     NoFieldAcceptsEntity,
     SeveralFieldsAcceptEntity,
     UnknownSemanticRelationshipField,
 )
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.exceptions import (
     InvalidPlaneDimensions,
     InvalidHingeActiveAxis,

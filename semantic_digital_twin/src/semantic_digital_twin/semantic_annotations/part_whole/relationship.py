@@ -15,7 +15,7 @@ from semantic_digital_twin.semantic_annotations.mixins import (
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
     IsPartWholeRelationship,
 )
-from semantic_digital_twin.semantic_annotations.semantic_relationship import (
+from krrood.patterns.semantic_relationship import (
     HasSemanticRelationships,
 )
 from semantic_digital_twin.world_description.world_modification import (

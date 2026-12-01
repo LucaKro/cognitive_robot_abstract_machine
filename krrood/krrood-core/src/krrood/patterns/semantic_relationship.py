@@ -1,6 +1,6 @@
 """
-The semantic relationships of annotations to the entities held in their fields, such as
-the parts of a whole or the qualities of a fruit.
+The semantic relationships of an object to the entities held in its fields, such as the
+parts of a whole or the qualities of a thing.
 
 Each kind of relationship marks its fields with its own subclass of
 :class:`IsSemanticRelationship`.
@@ -15,14 +15,13 @@ from dataclasses import dataclass
 from typing_extensions import TYPE_CHECKING, Any
 
 from krrood.class_diagrams.class_diagram import WrappedClass
-from krrood.patterns.field_metadata import FieldMetadata
-from krrood.patterns.mixin import Mixin
-from semantic_digital_twin.exceptions import (
+from krrood.patterns.exceptions import (
     NoFieldAcceptsEntity,
     SeveralFieldsAcceptEntity,
     UnknownSemanticRelationshipField,
 )
-from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
+from krrood.patterns.field_metadata import FieldMetadata
+from krrood.patterns.mixin import Mixin
 
 if TYPE_CHECKING:
     from krrood.class_diagrams.wrapped_field import WrappedField
@@ -44,13 +43,13 @@ class IsSemanticRelationship(FieldMetadata):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasSemanticRelationships(SemanticAnnotation, Mixin):
+class HasSemanticRelationships(Mixin):
     """
-    Base for annotations related to entities through fields marked with a kind of
+    Base for dataclasses related to entities through fields marked with a kind of
     :class:`IsSemanticRelationship`.
 
-    An annotation can have several kinds of relationship at once, such as the parts and
-    the qualities of a fruit, so each method takes the kind it is about.
+    An object can have several kinds of relationship at once, such as the parts and the
+    qualities of a fruit, so each method takes the kind it is about.
     """
 
     @classmethod
@@ -92,7 +91,7 @@ class HasSemanticRelationships(SemanticAnnotation, Mixin):
         field_name: str = "",
     ) -> WrappedField:
         """
-        :param entity: The entity to relate this annotation to.
+        :param entity: The entity to relate this object to.
         :param relationship_type: The kind of relationship.
         :param field_name: The name of the field to consider; when empty, every field of
             ``relationship_type`` is considered.
@@ -113,7 +112,7 @@ class HasSemanticRelationships(SemanticAnnotation, Mixin):
             ]
             if not named_fields:
                 raise UnknownSemanticRelationshipField(
-                    annotation=type(self),
+                    subject_type=type(self),
                     field_name=field_name,
                     relationship_type=relationship_type,
                     available_fields=[
@@ -128,11 +127,11 @@ class HasSemanticRelationships(SemanticAnnotation, Mixin):
         ]
         if not matches:
             raise NoFieldAcceptsEntity(
-                annotation=self, entity=entity, relationship_type=relationship_type
+                subject=self, entity=entity, relationship_type=relationship_type
             )
         if len(matches) > 1:
             raise SeveralFieldsAcceptEntity(
-                annotation=self,
+                subject=self,
                 entity=entity,
                 relationship_type=relationship_type,
                 field_names=[match.field.name for match in matches],

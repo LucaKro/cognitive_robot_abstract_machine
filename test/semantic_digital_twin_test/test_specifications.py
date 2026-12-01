@@ -16,6 +16,9 @@ from typing_extensions import Self
 
 from krrood.patterns.classproperty import classproperty
 from krrood.utils import recursive_subclasses
+from krrood.patterns.exceptions import (
+    UnknownSemanticRelationshipField,
+)
 from semantic_digital_twin.specifications.base import SpawnSpecification
 from semantic_digital_twin.specifications.connections import (
     ActiveConnection1DOFSpecification,
@@ -57,7 +60,6 @@ from semantic_digital_twin.exceptions import (
     ParsingError,
     PartWholeCardinalityError,
     PartWholeFieldInAnnotationKwargs,
-    UnknownSemanticRelationshipField,
     UselessConceptError,
 )
 from semantic_digital_twin.robots.exceptions import (

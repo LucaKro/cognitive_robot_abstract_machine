@@ -10,9 +10,11 @@ from dataclasses import dataclass
 from krrood.class_diagrams.wrapped_field import WrappedField
 from krrood.entity_query_language.utils import camel_case_to_words
 
+from krrood.patterns.exceptions import (
+    UnknownSemanticRelationshipField,
+)
 from semantic_digital_twin.exceptions import (
     NoSinglePartWholeRelationshipField,
-    UnknownSemanticRelationshipField,
 )
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
@@ -69,7 +71,7 @@ class PartRelationshipInspector:
             if relationship.name == name:
                 return relationship
         raise UnknownSemanticRelationshipField(
-            annotation=whole_type,
+            subject_type=whole_type,
             field_name=name,
             relationship_type=IsPartWholeRelationship,
             available_fields=[relationship.name for relationship in relationships],

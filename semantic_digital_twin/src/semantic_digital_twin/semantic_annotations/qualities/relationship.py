@@ -13,9 +13,10 @@ from semantic_digital_twin.semantic_annotations.qualities.relationship_marker im
     IsQualityRelationship,
 )
 from semantic_digital_twin.semantic_annotations.qualities.quality import Quality
-from semantic_digital_twin.semantic_annotations.semantic_relationship import (
+from krrood.patterns.semantic_relationship import (
     HasSemanticRelationships,
 )
+from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
 from semantic_digital_twin.world_description.world_modification import (
     synchronized_attribute_modification,
 )
@@ -24,7 +25,7 @@ from semantic_digital_twin.world_description.world_modification import (
 
 
 @dataclass(eq=False, kw_only=True)
-class HasQualities(HasSemanticRelationships, Mixin):
+class HasQualities(SemanticAnnotation, HasSemanticRelationships, Mixin):
     """
     Base for annotations that have qualities (the quality relation).
 

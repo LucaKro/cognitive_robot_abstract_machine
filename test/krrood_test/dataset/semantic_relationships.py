@@ -1,0 +1,131 @@
+"""
+A document whose fields relate it to its components and to its authors by two kinds of
+semantic relationship, for the tests of :mod:`krrood.patterns.semantic_relationship`.
+"""
+
+from __future__ import annotations
+
+# %% Imports
+
+from dataclasses import dataclass, field
+
+from typing_extensions import Any
+
+from krrood.patterns.semantic_relationship import (
+    HasSemanticRelationships,
+    IsSemanticRelationship,
+)
+
+# %% Kinds of relationship
+
+
+@dataclass(kw_only=True)
+class IsComponentRelationship(IsSemanticRelationship):
+    """
+    Marks a field as holding a component of a document.
+    """
+
+
+@dataclass(kw_only=True)
+class IsAuthorshipRelationship(IsSemanticRelationship):
+    """
+    Marks a field as holding an author of a document.
+    """
+
+
+# %% Related entities
+
+
+@dataclass(kw_only=True)
+class Title:
+    """
+    The title of a document.
+    """
+
+    text: str
+    """
+    What the title says.
+    """
+
+
+@dataclass(kw_only=True)
+class Section:
+    """
+    A section of a document.
+    """
+
+    heading: str
+    """
+    The heading the section starts with.
+    """
+
+
+@dataclass(kw_only=True)
+class Appendix(Section):
+    """
+    A section at the end of a document, which is also accepted where sections are.
+    """
+
+
+@dataclass(kw_only=True)
+class Author:
+    """
+    A person who wrote a document.
+    """
+
+    full_name: str
+    """
+    The name of the person.
+    """
+
+
+# %% Document
+
+
+@dataclass(eq=False, kw_only=True)
+class Report(HasSemanticRelationships):
+    """
+    A document with components and authors.
+    """
+
+    title: Title | None = field(
+        default=None, metadata=IsComponentRelationship().as_dict()
+    )
+    """
+    The title of the report.
+    """
+
+    sections: list[Section] = field(
+        default_factory=list, metadata=IsComponentRelationship().as_dict()
+    )
+    """
+    The sections of the report.
+    """
+
+    appendices: list[Appendix] = field(
+        default_factory=list, metadata=IsComponentRelationship().as_dict()
+    )
+    """
+    The appendices of the report.
+    """
+
+    authors: list[Author] = field(
+        default_factory=list, metadata=IsAuthorshipRelationship().as_dict()
+    )
+    """
+    The people who wrote the report.
+    """
+
+    def add_component(self, *, component: Any, field_name: str = "") -> None:
+        """
+        Add ``component`` to the component field that accepts it.
+
+        :param component: The component to add.
+        :param field_name: The name of the component field to add it to.
+        """
+        wrapped_field = self._choose_field_for_entity(
+            entity=component,
+            relationship_type=IsComponentRelationship,
+            field_name=field_name,
+        )
+        self._store_in_field(entity=component, wrapped_field=wrapped_field)
