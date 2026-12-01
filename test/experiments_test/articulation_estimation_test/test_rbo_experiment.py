@@ -20,8 +20,8 @@ from numpy.testing import assert_allclose
 from scipy.spatial.transform import RigidTransform, Rotation
 from scipy.stats import chi2
 
-from experiments.articulation_estimation import dataset
-from experiments.articulation_estimation.dataset import (
+from experiments.articulation_estimation import rbo_dataset
+from experiments.articulation_estimation.rbo_dataset import (
     DatasetDirectory,
     DatasetFileName,
     InteractionIndexColumn,
@@ -388,7 +388,7 @@ def test_download_model_unpacks_the_object_model(
             )
         }
     )
-    monkeypatch.setattr(dataset.urllib.request, "urlopen", downloads.open_url)
+    monkeypatch.setattr(rbo_dataset.urllib.request, "urlopen", downloads.open_url)
 
     rbo.download_model(object_name=object_name)
 
@@ -419,12 +419,12 @@ def test_download_keeps_only_the_poses_of_an_interaction(
             )
         }
     )
-    monkeypatch.setattr(dataset.urllib.request, "urlopen", downloads.open_url)
+    monkeypatch.setattr(rbo_dataset.urllib.request, "urlopen", downloads.open_url)
     synthetic = SyntheticDataset(directory=tmp_path, joint=revolute_joint())
     path = tmp_path / DatasetDirectory.INTERACTIONS / "door01" / "poses.csv"
 
     rbo.download_rigid_body_poses(
-        interaction=dataset.Interaction(
+        interaction=rbo_dataset.Interaction(
             name="door01",
             object_name=synthetic.object_name,
             recording_date=synthetic.recording_date,

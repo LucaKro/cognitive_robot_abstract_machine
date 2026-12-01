@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from experiments.articulation_estimation.dataset import (
+from experiments.articulation_estimation.rbo_dataset import (
     Interaction,
     JointKind,
     RBODataset,

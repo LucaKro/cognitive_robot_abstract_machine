@@ -17,7 +17,7 @@ import numpy.typing as npt
 from scipy.linalg import block_diag
 from typing_extensions import Self
 
-from experiments.articulation_estimation.dataset import JointKind, JointMotion
+from experiments.articulation_estimation.rbo_dataset import JointKind, JointMotion
 from krrood.patterns.classproperty import classproperty
 from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
 from semantic_digital_twin.articulation_estimation.observations import (
