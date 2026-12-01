@@ -18,9 +18,9 @@ class FieldMetadata:
     """
     Krrood-specific metadata carried inside a dataclass field's ``metadata`` mapping.
 
-    A field carries at most one instance of a given :class:`FieldMetadata` subclass,
-    stored under that subclass itself as the key (attach it with :meth:`as_dict`, read
-    it back with :meth:`of_field`, which also finds it by any of its base types).
+    A field carries at most one instance of a given subclass, attached with
+    :meth:`as_dict` and read back, also by any of its base types, with
+    :meth:`attached_to_field`.
     """
 
     def as_dict(self) -> dict[type, Self]:
@@ -31,7 +31,7 @@ class FieldMetadata:
         return {type(self): self}
 
     @classmethod
-    def of_field(cls, *, clazz: type, field_name: str) -> Self | None:
+    def attached_to_field(cls, *, clazz: type, field_name: str) -> Self | None:
         """
         :return: the instance of *cls*, or of a subclass of it, attached to *field_name* of
             *clazz*, or ``None`` when *clazz* is not a dataclass, has no such field, or the
@@ -52,7 +52,7 @@ class FieldMetadata:
         )
 
     @classmethod
-    def of_wrapped_field(cls, *, wrapped_field: WrappedField) -> Self | None:
+    def attached_to_wrapped_field(cls, *, wrapped_field: WrappedField) -> Self | None:
         """
         :return: the instance of *cls* attached to the dataclass field behind
             *wrapped_field*, or ``None`` when that field carries no metadata of type *cls*.
@@ -60,7 +60,7 @@ class FieldMetadata:
         ..note:: The lookup goes through the dataclass field name, which may differ from
             the public name under which the field is addressed.
         """
-        return cls.of_field(
+        return cls.attached_to_field(
             clazz=wrapped_field.clazz.clazz, field_name=wrapped_field.field.name
         )
 

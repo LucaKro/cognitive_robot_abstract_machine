@@ -46,17 +46,20 @@ class HasPhysicalParts(HasRootKinematicStructureEntity, HasParts, Mixin):
         self, *, part: HasRootKinematicStructureEntity, field_name: str = ""
     ) -> None:
         """
-        Unlike :meth:`HasParts.add`, mounts ``part`` into the world's kinematic
-        structure and records the change in the world.
+        Unlike :meth:`HasParts.add`, records the change in the world.
         """
         super().add(part=part, field_name=field_name)
 
     def _attach_part(
         self, *, part: HasRootKinematicStructureEntity, wrapped_field: WrappedField
     ) -> None:
+        """
+        Unlike :meth:`HasParts._attach_part`, mounts ``part`` into the world's kinematic
+        structure.
+        """
         part._mount_strategy(
             main_has_root_body_annotation=self,
-            relationship=IsPhysicalPartWholeRelationship.of_wrapped_field(
+            relationship=IsPhysicalPartWholeRelationship.attached_to_wrapped_field(
                 wrapped_field=wrapped_field
             ),
         )

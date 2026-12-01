@@ -229,7 +229,7 @@ def _is_part_whole_relationship(annotation_type, field_name):
     Return whether ``field_name`` on ``annotation_type`` is marked as a part-whole
     relationship.
     """
-    metadata = IsPhysicalPartWholeRelationship.of_field(
+    metadata = IsPhysicalPartWholeRelationship.attached_to_field(
         clazz=annotation_type, field_name=field_name
     )
     return metadata is not None

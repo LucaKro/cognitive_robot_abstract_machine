@@ -162,7 +162,7 @@ def test_a_field_marked_with_a_subclass_is_discovered_by_the_base_type():
 
 
 def test_the_base_type_reads_the_instance_of_the_subclass():
-    metadata = MarksAStructuralPart.of_field(
+    metadata = MarksAStructuralPart.attached_to_field(
         clazz=OwnerWithASpecializedMarker, field_name="movable_part"
     )
 
@@ -195,10 +195,10 @@ def test_metadata_of_wrapped_field_carries_the_payload():
         clazz=OwnerWithMarkedAndUnmarkedFields
     ).fields_with_metadata(metadata_type=MarksAStructuralPart)
 
-    assert MarksAStructuralPart.of_wrapped_field(
+    assert MarksAStructuralPart.attached_to_wrapped_field(
         wrapped_field=consuming_part
     ).consumes_the_part
-    assert not MarksAStructuralPart.of_wrapped_field(
+    assert not MarksAStructuralPart.attached_to_wrapped_field(
         wrapped_field=plain_part
     ).consumes_the_part
 
@@ -209,7 +209,10 @@ def test_metadata_of_unmarked_wrapped_field_is_none():
         field=_dataclass_field(OwnerWithMarkedAndUnmarkedFields, "unmarked_before"),
     )
 
-    assert MarksAStructuralPart.of_wrapped_field(wrapped_field=wrapped_field) is None
+    assert (
+        MarksAStructuralPart.attached_to_wrapped_field(wrapped_field=wrapped_field)
+        is None
+    )
 
 
 def test_metadata_is_found_when_the_public_name_differs_from_the_field_name():
@@ -221,6 +224,6 @@ def test_metadata_is_found_when_the_public_name_differs_from_the_field_name():
         public_name="parts",
     )
 
-    assert MarksAStructuralPart.of_wrapped_field(
+    assert MarksAStructuralPart.attached_to_wrapped_field(
         wrapped_field=wrapped_field
     ).consumes_the_part

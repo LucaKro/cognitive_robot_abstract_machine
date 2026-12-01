@@ -319,7 +319,8 @@ class WrappedClass(Generic[T], SubClassSafeGeneric):
         return [
             wrapped_field
             for wrapped_field in self.fields
-            if metadata_type.of_wrapped_field(wrapped_field=wrapped_field) is not None
+            if metadata_type.attached_to_wrapped_field(wrapped_field=wrapped_field)
+            is not None
         ]
 
     def _get_introspector(self) -> AttributeIntrospector:
