@@ -25,6 +25,7 @@ from typing_extensions import (
 import krrood.symbolic_math.symbolic_math as sm
 from cramph.context import ContextExtension, StatechartContext
 from cramph.data_types import (
+    Framework,
     LifeCycleValue,
     LifeCyclePredicate,
     ObservationPredicate,
@@ -52,12 +53,16 @@ from cramph.exceptions import (
     UnknownTransitionKindError,
 )
 from cramph.plotters.plot_specs import NodePlotSpec, plot_specification_field
+from cramph.world_access import WorldAccess
 from krrood.adapters.deserialized_object_tracker import DeserializedObjectTracker
 from krrood.adapters.exceptions import UntrackedObjectError
 from krrood.adapters.json_serializer import (
     DataclassJSONSerializer,
+    JSONField,
     SubclassJSONSerializer,
+    from_json,
 )
+from krrood.adapters.keyword_argument import SerializationKeywordArgument
 from krrood.exceptions import DataclassException
 from krrood.patterns.classproperty import classproperty
 from krrood.patterns.field_metadata import JSONMetadata
@@ -66,6 +71,7 @@ from krrood.symbolic_math.symbolic_math import (
     GenericSymbolicType,
     Scalar,
 )
+from krrood.utils import get_full_class_name
 from cramph.structure_change_recorder import (
     StructureChangeRecorder,
     StructureChangeRecorderOutsideStatechart,
@@ -73,6 +79,7 @@ from cramph.structure_change_recorder import (
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 
 if TYPE_CHECKING:
+    from cramph.state_history import StateHistory
     from cramph.statechart import Statechart
     from semantic_digital_twin.world import World
 
@@ -90,6 +97,18 @@ class NodeJSONKey(StrEnum):
     """
     Tells apart the nodes of one JSON document, so every place referring to the same node
     deserializes to the same instance.
+    """
+
+    TICKING_FRAMEWORK = "ticking_framework"
+    """
+    The key of :attr:`StatechartNode.ticking_framework`, which a reader looks at before
+    deciding which node to build.
+    """
+
+    TICKED_NODE = "ticked_node"
+    """
+    The document of a node that a framework ticks, carried by the document of its
+    stand-in, which every other framework reads instead.
     """
 
 
@@ -283,6 +302,24 @@ class TransitionCondition(SubclassJSONSerializer):
             for variable in self.expression.free_variables()
             if isinstance(variable, ConditionVariable)
         ]
+
+    def was_true_at_tick(self, *, history: StateHistory, tick: int) -> bool:
+        """
+        :param history: The history of the statechart the condition's nodes run in.
+        :param tick: A tick the history covers.
+        :return: Whether the condition was true in the state recorded at `tick`.
+        """
+        variables: list[DerivedConditionVariable] = self.expression.free_variables()
+        if not variables:
+            return self.expression.is_constant_true()
+        value = self.expression.substitute(
+            old_variables=variables,
+            new_variables=[
+                Scalar(float(variable.truth_value_at_tick(history=history, tick=tick)))
+                for variable in variables
+            ],
+        )
+        return value.is_constant_true()
 
     @property
     def node_dependencies(self) -> list[StatechartNode]:
@@ -597,6 +634,16 @@ class DerivedConditionVariable(ConditionVariable, ABC):
         """
 
     @abstractmethod
+    def truth_value_at_tick(
+        self, *, history: StateHistory, tick: int
+    ) -> ObservationStateValue:
+        """
+        :param history: The history of the statechart this variable's node runs in.
+        :param tick: A tick the history covers.
+        :return: The value this variable held in the state recorded at `tick`.
+        """
+
+    @abstractmethod
     def for_node(self, *, node: StatechartNode) -> Self:
         """
         :param node: The node to apply this variable's test to.
@@ -685,6 +732,15 @@ class LifeCyclePredicateVariable(DerivedConditionVariable):
     def for_node(self, *, node: StatechartNode) -> Self:
         return node._life_cycle_predicate(predicate=self.predicate)
 
+    def truth_value_at_tick(
+        self, *, history: StateHistory, tick: int
+    ) -> ObservationStateValue:
+        return self.predicate.truth_value(
+            life_cycle_value=history.snapshot_at_tick(tick=tick).life_cycle_state_of(
+                node=self.statechart_node
+            )
+        )
+
     def expression(self) -> Scalar:
         """
         :return: The truth table of this predicate over the life cycle state of its node.
@@ -736,6 +792,20 @@ class ObservationPredicateVariable(DerivedConditionVariable):
 
     def for_node(self, *, node: StatechartNode) -> Self:
         return node._observation_predicate(predicate=self.predicate)
+
+    def truth_value_at_tick(
+        self, *, history: StateHistory, tick: int
+    ) -> ObservationStateValue:
+        match self.predicate.reading:
+            case ObservationReading.CURRENT:
+                observation = history.snapshot_at_tick(tick=tick).observation_state_of(
+                    node=self.statechart_node
+                )
+            case ObservationReading.LAST:
+                observation = history.last_known_observation_of(
+                    node=self.statechart_node, tick=tick
+                )
+        return self.predicate.truth_value(observation=observation)
 
     def expression(self) -> Scalar:
         """
@@ -867,6 +937,12 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     """
     A name for the node within a statechart.
     The name is not unique, use :attr:`unique_name`, if you need a unique identifier.
+    """
+
+    ticking_framework: Framework | None = None
+    """
+    The framework that ticks this node, None if every framework that reads it builds
+    it. Any other framework reads it as a stand-in, see :class:`ReadingFramework`.
     """
 
     _statechart: Statechart = field(init=False, default=None)
@@ -1102,6 +1178,13 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
             ancestor = ancestor.parent_node
         return ancestors
 
+    def is_ancestor_or_descendant_of(self, *, other: StatechartNode) -> bool:
+        """
+        :param other: Another node.
+        :return: Whether this node is `other`, holds it or is held by it.
+        """
+        return self is other or self in other.path or other in self.path
+
     def find_upwards(
         self, *, predicate: Callable[[StatechartNode], bool]
     ) -> StatechartNode | None:
@@ -1187,21 +1270,48 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         return self.statechart.top_level_nodes
 
     def to_json(self, **kwargs: Any) -> dict[str, Any]:
-        return {
+        """
+        A node that a framework ticks is written as the document of its stand-in, which
+        carries the document of the node, see :class:`ReadingFramework`.
+
+        .. warning:: A stand-in written again carries only itself, so even the framework
+            that ticks its node reads a stand-in from that document.
+        """
+        identification = {NodeJSONKey.NODE_ID: self._node_id}
+        document = {
             **DataclassJSONSerializer.to_json(instance=self, **kwargs),
-            NodeJSONKey.NODE_ID: self._node_id,
+            JSONField.TYPE: get_full_class_name(self.deserialized_type),
+            **identification,
+        }
+        if self.ticking_framework is None:
+            return document
+        stand_in = self.stand_in_type(name=self.name)
+        stand_in.plot_specifications = deepcopy(self.plot_specifications)
+        stand_in.parent_node_index = self.parent_node_index
+        stand_in.ticking_framework = self.ticking_framework
+        return {
+            **DataclassJSONSerializer.to_json(instance=stand_in, **kwargs),
+            **identification,
+            NodeJSONKey.TICKED_NODE: document,
         }
 
     @classmethod
     def _from_json(cls, *, data: dict[str, Any], **kwargs: Any) -> Self:
         """
         Deserializes the node, or returns the instance already deserialized for the same
-        node of the document, so that nodes referring to it share it.
+        node of the document, so that nodes referring to it share it. A stand-in becomes
+        the node it stands in for only if the reading framework ticks that node.
         """
         tracker = DeserializedNodeTracker.from_kwargs(from_json_kwargs=kwargs)
         node_id = data[NodeJSONKey.NODE_ID]
         if tracker.has(key=node_id):
             return tracker.get(key=node_id)
+        ticked_node_document = data.get(NodeJSONKey.TICKED_NODE)
+        if ticked_node_document is not None and ReadingFramework.is_ticked_by_reader(
+            ticking_framework=from_json(data[NodeJSONKey.TICKING_FRAMEWORK]),
+            from_json_kwargs=kwargs,
+        ):
+            return from_json(ticked_node_document, **kwargs)
         node = DataclassJSONSerializer.from_json(data=data, clazz=cls, **kwargs)
         node._take_over_node_id(node_id=node_id)
         tracker.add(key=node_id, tracked_object=node)
@@ -1588,12 +1698,27 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         """
         return ()
 
+    @classproperty
+    def deserialized_type(cls) -> type[StatechartNode]:
+        """
+        :return: The class a reader builds from the document of a node of this class.
+        """
+        return cls
+
+    @classproperty
+    def stand_in_type(cls) -> type[StatechartNode]:
+        """
+        :return: The class of the node read in place of a node of this class, which every
+            framework can import, see :class:`ReadingFramework`.
+        """
+        return StructureCopyNode
+
     def create_structure_copy(self) -> StatechartNode:
         """
         :return: A node of the base class of this node's kind, with the same name, see
             :meth:`~cramph.statechart.Statechart.create_structure_copy`.
         """
-        return StructureCopyNode(name=self.name)
+        return self.stand_in_type(name=self.name)
 
     def create_structure_counterpart(self) -> StatechartNode:
         """
@@ -1643,6 +1768,17 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         :return: A NodeArtifacts instance that describes this node.
         """
         return NodeArtifacts()
+
+    def compute_world_access(self) -> WorldAccess:
+        """
+        :return: What this built node changes and reads in the world: here, the degrees
+            of freedom its observation reads.
+        """
+        return WorldAccess(
+            read_degrees_of_freedom=WorldAccess.degrees_of_freedom_in_expression(
+                expression=self.artifacts.observation
+            )
+        )
 
     def on_tick(self) -> ObservationStateValue | None:
         """
@@ -2370,10 +2506,37 @@ class DeserializedNodeTracker(DeserializedObjectTracker[str, StatechartNode]):
         """
         if self._statechart is None:
             return None
-        for node in self._statechart.nodes:
-            if node._node_id == node_id:
-                return node
-        return None
+        return self._statechart.find_node_by_id(node_id=node_id)
+
+
+@dataclass(kw_only=True)
+class ReadingFramework(SerializationKeywordArgument):
+    """
+    The framework a document of nodes is read by. It builds the nodes it ticks, and
+    reads a stand-in for every node another framework ticks, without importing the
+    class of that node. A reader naming no framework reads a stand-in for every node a
+    framework ticks.
+    """
+
+    reader: Framework
+    """
+    The framework that reads the document.
+    """
+
+    @classmethod
+    def is_ticked_by_reader(
+        cls, *, ticking_framework: Framework | None, from_json_kwargs: dict[str, Any]
+    ) -> bool:
+        """
+        :param ticking_framework: The framework that ticks a node.
+        :param from_json_kwargs: The keyword arguments of a ``from_json`` call.
+        :return: Whether the framework reading the document ticks that node.
+        """
+        reading_framework = from_json_kwargs.get(cls._keyword())
+        return (
+            reading_framework is not None
+            and reading_framework.reader == ticking_framework
+        )
 
 
 def expanded_child_field(default: Any = MISSING) -> Any:
@@ -2477,8 +2640,12 @@ class CompositeNode(StatechartNode):
         """
         return ()
 
-    def create_structure_copy(self) -> CompositeNode:
-        return StructureCopyCompositeNode(name=self.name)
+    @classproperty
+    def stand_in_type(cls) -> type[CompositeNode]:
+        """
+        :return: A composite node class, see :meth:`StatechartNode.stand_in_type`.
+        """
+        return StructureCopyCompositeNode
 
     def adopt_handed_children(self) -> None:
         """

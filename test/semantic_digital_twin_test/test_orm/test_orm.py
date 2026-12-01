@@ -44,7 +44,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     EntryWay,
     Handle,
 )
-from semantic_digital_twin.semantic_annotations.part_whole import (
+from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
     IsPartWholeRelationship,
 )
 from krrood.class_diagrams.class_diagram import WrappedClass
@@ -236,6 +236,10 @@ def _is_part_whole_relationship(annotation_type, field_name):
 
 
 def test_part_whole_relationship_field_survives_deepcopy():
+    """
+    A part-whole relationship field keeps its marker and its part when the world is
+    copied.
+    """
     copy_functions = [copy, deepcopy]
     for copy_function in copy_functions:
         world = World.create_with_root_body("root")
@@ -244,7 +248,7 @@ def test_part_whole_relationship_field_survives_deepcopy():
                 name="door", scale=Scale(0.03, 1, 2), world=world
             )
             handle = Handle.create_with_new_body_in_world(name="handle", world=world)
-            door.add(handle)
+            door.add(part=handle)
 
         # The marker is present on the source class before persisting.
         assert _is_part_whole_relationship(Door, "handle")
@@ -324,7 +328,7 @@ def test_part_whole_relationship_field_metadata_survives_orm_round_trip(session)
             name="door", scale=Scale(0.03, 1, 2), world=world
         )
         handle = Handle.create_with_new_body_in_world(name="handle", world=world)
-        door.add(handle)
+        door.add(part=handle)
 
     # The marker is present on the source class before persisting.
     assert _is_part_whole_relationship(Door, "handle")
@@ -427,6 +431,29 @@ def test_screw_axis_connection_survives_an_orm_round_trip(
             root=reconstructed_connection.parent, tip=reconstructed_connection.child
         ),
         parent_T_child,
+    )
+
+
+# %% spatial values given as expressions over the world state
+
+
+def test_a_pose_given_by_the_world_state_is_stored_as_it_stands(
+    pr2_world_state_reset: World,
+):
+    """
+    A pose given as an expression of where a body stands is stored as the pose the body
+    has when it is stored.
+    """
+    world = pr2_world_state_reset
+    tool_frame = world.get_kinematic_structure_entity_by_name("r_gripper_tool_frame")
+    world_T_tool_frame = world.compose_forward_kinematics_expression(
+        world.root, tool_frame
+    )
+
+    stored = to_dao(world_T_tool_frame).from_dao()
+
+    np.testing.assert_allclose(
+        stored.to_np(), tool_frame.global_pose.to_np(), atol=1e-12
     )
 
 

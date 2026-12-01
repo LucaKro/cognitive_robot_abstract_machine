@@ -71,9 +71,8 @@ class KrroodIsolationRules(Section):
         "`krrood`, including its tests under `test/krrood_test`, never imports "
         "another workspace package - in particular not `coraplex`, "
         "`semantic_digital_twin`, `giskardpy`, `physics_simulators`, `robokudo` or "
-        "`experiments`. The only exceptions are `random_events`, "
-        "`probabilistic_model` and `krrood_compute_resources`, which `krrood`'s "
-        "source already depends on"
+        "`experiments`. The only exception is `krrood_compute_resources`, which "
+        "`krrood`'s source already depends on"
     )
 
     MIMIC_OTHER_PACKAGES_IN_KRROOD_TESTS = (
@@ -84,8 +83,7 @@ class KrroodIsolationRules(Section):
     )
 
     MIMICS_IMPORT_ONLY_KRROOD_DEPENDENCIES = (
-        "Those mimic classes import only `krrood`, `random_events`, "
-        "`probabilistic_model` and `krrood_compute_resources`"
+        "Those mimic classes import only `krrood` and `krrood_compute_resources`"
     )
 
 
@@ -108,9 +106,10 @@ class CramphIsolationRules(Section):
     The rules keeping cramph independent of the motion and plan packages built on it.
     """
 
-    CRAMPH_IMPORTS_ONLY_KRROOD_AND_SEMANTIC_DIGITAL_TWIN = (
+    CRAMPH_IMPORTS_ONLY_KRROOD_SYNCHRONIZATION_AND_SEMANTIC_DIGITAL_TWIN = (
         "`cramph`, including its tests under `test/cramph_test`, imports only "
-        "`krrood` and `semantic_digital_twin` among the workspace packages - in "
+        "`krrood`, `krrood_synchronization` and `semantic_digital_twin` among the "
+        "workspace packages - in "
         "particular not `giskardpy`, `coraplex`, `segmind`, `physics_simulators`, "
         "`robokudo` or `experiments`"
     )
@@ -126,6 +125,63 @@ class CramphIsolationRules(Section):
         "composite nodes, generic monitors, plotting) belongs in `cramph`; "
         "motion-specific behaviour (QP constraints, tasks, world and robot monitors) "
         "belongs in `giskardpy`, built on top of `cramph`"
+    )
+
+
+# %% semantic annotations
+
+
+class SemanticAnnotationsRules(Section):
+    """
+    The rules on designing a semantic annotation of the semantic digital twin.
+    """
+
+    READ_THE_GUIDE_FIRST = (
+        "Before adding or changing a semantic annotation, read "
+        f"`{RepositoryFile.SEMANTIC_ANNOTATION_GUIDE}`"
+    )
+
+    AN_ANNOTATION_IS_A_VIEW = (
+        "A semantic annotation is a typed view on entities of the world: its fields "
+        "are the kinematic structure entities it gives meaning to, the annotations it "
+        "is made of, and qualities of what it describes - never state some caller "
+        "needs alongside it"
+    )
+
+    THE_ROOT_IS_THE_MINIMAL_PART = (
+        "The root of an annotation is the smallest part without which nothing is left "
+        "to call by its name: a door's root is its door plane, never its handle. An "
+        "annotation built on its root alone is valid, and every other part may be "
+        "missing and added later"
+    )
+
+    ONLY_BEHAVIOUR_THE_MEANING_IMPLIES = (
+        "An annotation holds only behaviour that follows from what it means. Sampling, "
+        "planning, collision geometry or simulation helpers are classes of their own "
+        "that take the annotation, even when only one annotation needs them"
+    )
+
+    BEHAVIOUR_OF_A_PART_LIVES_ON_THE_PART = (
+        "A method that needs one optional part belongs on that part's annotation, not "
+        "on the whole"
+    )
+
+    JUSTIFY_EVERY_NEW_ANNOTATION = (
+        "Add an annotation only for a meaning no existing annotation or mixin "
+        "expresses - never as a new name for an existing one, nor as a place for one "
+        "caller's code. A `Has...` or `Is...` mixin stands for one capability and is "
+        "added only once two annotations share it"
+    )
+
+    KEEP_THE_CONTRACTS = (
+        "Keep the contracts of an annotation:",
+        (
+            "its identity is its type and its root, or its type and its entities "
+            "where it has no root; no annotation type overrides the `__hash__` or "
+            "`__eq__` it inherits",
+            "a subclass keeps every meaning of its base: a `Fridge` is a `Cabinet` "
+            "everywhere a `Cabinet` is expected",
+        ),
     )
 
 
