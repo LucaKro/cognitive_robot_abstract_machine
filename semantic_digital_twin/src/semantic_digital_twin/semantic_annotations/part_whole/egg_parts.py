@@ -13,10 +13,10 @@ from typing_extensions import TYPE_CHECKING
 
 from krrood.patterns.mixin import Mixin
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
-    IsPartWholeRelationship,
+    IsPhysicalPartWholeRelationship,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
+    HasPhysicalParts,
 )
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(eq=False, kw_only=True)
-class HasShell(HasParts, Mixin):
+class HasShell(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have a shell.
     """
@@ -38,7 +38,7 @@ class HasShell(HasParts, Mixin):
     shell: Shell | None = field(
         default=None,
         hash=False,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The shell of the semantic annotation.
@@ -46,7 +46,7 @@ class HasShell(HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasAlbumen(HasParts, Mixin):
+class HasAlbumen(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have an albumen.
     """
@@ -54,7 +54,7 @@ class HasAlbumen(HasParts, Mixin):
     albumen: Albumen | None = field(
         default=None,
         hash=False,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The albumen of the semantic annotation.
@@ -62,7 +62,7 @@ class HasAlbumen(HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasYolk(HasParts, Mixin):
+class HasYolk(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have a yolk.
     """
@@ -70,7 +70,7 @@ class HasYolk(HasParts, Mixin):
     yolk: Yolk | None = field(
         default=None,
         hash=False,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The yolk of the semantic annotation.

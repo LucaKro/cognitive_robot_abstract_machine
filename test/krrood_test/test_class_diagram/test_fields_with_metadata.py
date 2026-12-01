@@ -75,6 +75,25 @@ class NotADataclass:
     """
 
 
+@dataclass(kw_only=True)
+class MarksAMovablePart(MarksAStructuralPart):
+    """
+    A specialization of :class:`MarksAStructuralPart`, to check that asking for a
+    metadata type finds the instances of its subclasses.
+    """
+
+
+@dataclass(kw_only=True)
+class OwnerWithASpecializedMarker:
+    """
+    Mimic marking a field with a subclass of a metadata type.
+    """
+
+    movable_part: Optional[str] = field(
+        default=None, metadata=MarksAMovablePart(consumes_the_part=True).as_dict()
+    )
+
+
 # %% discovery
 
 
@@ -124,6 +143,37 @@ def test_non_dataclass_discovers_nothing():
     assert (
         WrappedClass(clazz=NotADataclass).fields_with_metadata(
             metadata_type=MarksAStructuralPart
+        )
+        == []
+    )
+
+
+# %% metadata subclasses
+
+
+def test_a_field_marked_with_a_subclass_is_discovered_by_the_base_type():
+    wrapped_fields = WrappedClass(
+        clazz=OwnerWithASpecializedMarker
+    ).fields_with_metadata(metadata_type=MarksAStructuralPart)
+
+    assert [wrapped_field.field.name for wrapped_field in wrapped_fields] == [
+        "movable_part"
+    ]
+
+
+def test_the_base_type_reads_the_instance_of_the_subclass():
+    metadata = MarksAStructuralPart.of_field(
+        clazz=OwnerWithASpecializedMarker, field_name="movable_part"
+    )
+
+    assert type(metadata) is MarksAMovablePart
+    assert metadata.consumes_the_part
+
+
+def test_a_field_marked_with_the_base_type_is_not_discovered_by_a_subclass():
+    assert (
+        WrappedClass(clazz=OwnerWithMarkedAndUnmarkedFields).fields_with_metadata(
+            metadata_type=MarksAMovablePart
         )
         == []
     )

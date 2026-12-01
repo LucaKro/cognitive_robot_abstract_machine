@@ -15,7 +15,7 @@ class FieldMetadata:
 
     A field carries at most one instance of a given :class:`FieldMetadata` subclass,
     stored under that subclass itself as the key (attach it with :meth:`as_dict`, read
-    it back with :meth:`of_field`).
+    it back with :meth:`of_field`, which also finds it by any of its base types).
     """
 
     def as_dict(self) -> dict[type, Self]:
@@ -28,16 +28,23 @@ class FieldMetadata:
     @classmethod
     def of_field(cls, *, clazz: type, field_name: str) -> Self | None:
         """
-        :return: the instance of *cls* attached to *field_name* of *clazz*, or ``None`` when
-            *clazz* is not a dataclass, has no such field, or the field carries no metadata of
-            type *cls*.
+        :return: the instance of *cls*, or of a subclass of it, attached to *field_name* of
+            *clazz*, or ``None`` when *clazz* is not a dataclass, has no such field, or the
+            field carries no such metadata.
         """
         if not is_dataclass(clazz):
             return None
         field_ = next((f for f in fields(clazz) if f.name == field_name), None)
         if field_ is None:
             return None
-        return field_.metadata.get(cls)
+        return next(
+            (
+                metadata
+                for metadata in field_.metadata.values()
+                if isinstance(metadata, cls)
+            ),
+            None,
+        )
 
     @classmethod
     def of_wrapped_field(cls, *, wrapped_field: WrappedField) -> Self | None:

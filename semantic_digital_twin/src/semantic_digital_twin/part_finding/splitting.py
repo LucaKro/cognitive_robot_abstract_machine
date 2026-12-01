@@ -29,7 +29,7 @@ from semantic_digital_twin.world_description.world_entity import Body
 if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
     from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-        HasParts,
+        HasPhysicalParts,
     )
 
 T = TypeVar("T")
@@ -144,7 +144,7 @@ class PartSplitter:
     bodies whose collision shapes differ from their visual shapes.
     """
 
-    def ensure_part(self, *, whole: HasParts) -> HasRootBody | None:
+    def ensure_part(self, *, whole: HasPhysicalParts) -> HasRootBody | None:
         """
         The part of one annotation, split off its shape the first time it is asked for.
 
@@ -161,7 +161,9 @@ class PartSplitter:
             return existing[0]
         return self.split(whole=whole)
 
-    def split(self, *, whole: HasParts, field_name: str = "") -> HasRootBody | None:
+    def split(
+        self, *, whole: HasPhysicalParts, field_name: str = ""
+    ) -> HasRootBody | None:
         """
         Split the part off the shape of one annotation's root body and add it to the
         annotation, unless the relationship field holds a single part and is set

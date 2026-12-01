@@ -17,7 +17,7 @@ kernelspec:
 Many semantic annotations are made of *parts*: a drawer has a handle and a slider, a dresser has
 drawers and doors. This structural *part-of* relation is the **part-whole relationship**, and the
 semantic digital twin models it with the single, type-routed method
-{py:meth}`semantic_digital_twin.semantic_annotations.part_whole.relationship.HasParts.add`.
+{py:meth}`semantic_digital_twin.semantic_annotations.part_whole.relationship.HasPhysicalParts.add`.
 
 Calling `whole.add(part=part)` does two things:
 
@@ -108,7 +108,7 @@ Part kinds the library already models come with ready-made mixins — `HasHandle
 `HasDoors`, `HasApertures`, `HasLegs`, `HasSink`. Inheriting the mixin
 gives your annotation the field, its metadata, and the `add` routing for free; do not re-declare
 such a field yourself. Only a part kind that no mixin covers needs its own field, declared with
-`field(metadata=IsPartWholeRelationship().as_dict())`. That marker in the field's metadata — not
+`field(metadata=IsPhysicalPartWholeRelationship().as_dict())`. That marker in the field's metadata — not
 where the field sits in the class hierarchy — is what makes it a part-whole relationship field,
 so a plain `field(...)` on the same class is simply *not* one and is ignored by `add`.
 
@@ -121,7 +121,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
-from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import IsPartWholeRelationship
+from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import IsPhysicalPartWholeRelationship
 from semantic_digital_twin.semantic_annotations.part_whole.furniture_parts import HasHandle
 
 @dataclass(eq=False)
@@ -134,7 +134,7 @@ class ControlPanel(HasHandle):
 
     emergency_button: Optional[EmergencyButton] = field(
         default=None,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """A part-whole relationship field: parts of type ``EmergencyButton`` are routed here by ``add``."""
 

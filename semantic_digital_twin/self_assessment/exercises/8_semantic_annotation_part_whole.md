@@ -32,7 +32,7 @@ from typing import Optional
 
 from krrood_spatial_math.spatial_types import ScrewAxis
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
-from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import IsPartWholeRelationship
+from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import IsPhysicalPartWholeRelationship
 from semantic_digital_twin.semantic_annotations.part_whole.furniture_parts import HasHandle
 from semantic_digital_twin.specifications.connections import ScrewAxisConnectionSpecification
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Drawer, Dresser, Handle
@@ -104,13 +104,13 @@ if handle.root.parent_connection.parent is not drawer.root: raise ExerciseVerifi
 Part kinds the library already models come with ready-made mixins (`HasHandle`, `HasDrawers`,
 `HasDoors`, ...). Inheriting the mixin gives your annotation the field and its `add` routing for
 free — do not re-declare such a field yourself. Only a part kind no mixin covers needs its own
-field, marked with `IsPartWholeRelationship` metadata.
+field, marked with `IsPhysicalPartWholeRelationship` metadata.
 
 Your goal:
 - Declare a dataclass `SafetyLatch(HasRootBody)` — a part kind no built-in mixin covers
 - Declare a dataclass `ToolRack(HasHandle)` with two fields:
   - `latch: Optional[SafetyLatch]`, defaulting to `None`, marked with
-    `metadata=IsPartWholeRelationship().as_dict()`
+    `metadata=IsPhysicalPartWholeRelationship().as_dict()`
   - `label: Optional[str]`, defaulting to `None`, as a plain field
 - Create a `ToolRack` named `rack` (scale `Scale(0.4, 0.1, 0.3)`), a `Handle` named
   `rack_handle`, and a `SafetyLatch` named `rack_latch` (scale `Scale(0.02, 0.02, 0.02)`) in
@@ -149,7 +149,7 @@ class ToolRack(HasHandle):
 
     latch: Optional[SafetyLatch] = field(
         default=None,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """A part-whole relationship field: parts of type ``SafetyLatch`` are routed here by ``add``."""
 

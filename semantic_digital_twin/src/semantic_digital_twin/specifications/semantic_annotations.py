@@ -18,7 +18,7 @@ from semantic_digital_twin.exceptions import (
     PartWholeFieldInAnnotationKwargs,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
-    IsPartWholeRelationship,
+    IsPhysicalPartWholeRelationship,
 )
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.specifications.base import SpawnSpecification
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
         HasRootKinematicStructureEntity,
     )
     from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-        HasParts,
+        HasPhysicalParts,
     )
 
 # %% specification type parameters
@@ -117,7 +117,7 @@ class SemanticAnnotationWithRootSpecification(SpawnSpecification[TSemanticAnnota
     Nested annotation parts, each bound to the part-whole relationship field it fills.
 
     Each part is spawned during :meth:`spawn` and mounted via the annotation's
-    :meth:`HasParts.add`.
+    :meth:`HasPhysicalParts.add`.
     """
 
     def __post_init__(self):
@@ -215,7 +215,7 @@ class SemanticAnnotationWithRootSpecification(SpawnSpecification[TSemanticAnnota
                 raise UnknownSemanticRelationshipField(
                     subject_type=annotation_type,
                     field_name=binding.field_name,
-                    relationship_type=IsPartWholeRelationship,
+                    relationship_type=IsPhysicalPartWholeRelationship,
                     available_fields=list(part_whole_fields_by_name),
                 )
             if (
@@ -237,18 +237,18 @@ class SemanticAnnotationWithRootSpecification(SpawnSpecification[TSemanticAnnota
             wrapped_field.name: wrapped_field
             for wrapped_field in WrappedClass(
                 clazz=self.semantic_annotation_type
-            ).fields_with_metadata(metadata_type=IsPartWholeRelationship)
+            ).fields_with_metadata(metadata_type=IsPhysicalPartWholeRelationship)
         }
 
     def _mount_part_specifications(
         self,
         world: World,
-        instance: HasParts,
+        instance: HasPhysicalParts,
         root_entity: KinematicStructureEntity,
     ) -> None:
         """
         Spawn each nested part and mount it onto ``instance`` via the part-whole
-        :meth:`HasParts.add`, into the field its binding names.
+        :meth:`HasPhysicalParts.add`, into the field its binding names.
 
         .. note:: Assumes :meth:`_validate_part_bindings` has already run.
 

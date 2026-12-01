@@ -23,10 +23,10 @@ from semantic_digital_twin.semantic_annotations.mixins import (
     IsGraspable,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
-    IsPartWholeRelationship,
+    IsPhysicalPartWholeRelationship,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
+    HasPhysicalParts,
 )
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(eq=False, kw_only=True)
-class HasApertures(HasRootBody, HasParts, Mixin):
+class HasApertures(HasRootBody, HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have apertures.
 
@@ -59,7 +59,7 @@ class HasApertures(HasRootBody, HasParts, Mixin):
         default_factory=list,
         hash=False,
         kw_only=True,
-        metadata=IsPartWholeRelationship(
+        metadata=IsPhysicalPartWholeRelationship(
             removes_part_geometry_from_whole=True
         ).as_dict(),
     )
@@ -69,7 +69,7 @@ class HasApertures(HasRootBody, HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasDrawers(HasParts, Mixin):
+class HasDrawers(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have drawers.
     """
@@ -78,7 +78,7 @@ class HasDrawers(HasParts, Mixin):
         default_factory=list,
         hash=False,
         kw_only=True,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The drawers of the semantic annotation.
@@ -86,7 +86,7 @@ class HasDrawers(HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasShelfLayers(HasParts, Mixin):
+class HasShelfLayers(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have shelf layers.
     """
@@ -95,7 +95,7 @@ class HasShelfLayers(HasParts, Mixin):
         default_factory=list,
         hash=False,
         kw_only=True,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The shelf layers of the semantic annotation.
@@ -103,7 +103,7 @@ class HasShelfLayers(HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasDoors(HasParts, Mixin):
+class HasDoors(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have doors.
     """
@@ -112,7 +112,7 @@ class HasDoors(HasParts, Mixin):
         default_factory=list,
         hash=False,
         kw_only=True,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The doors of the semantic annotation.
@@ -120,7 +120,7 @@ class HasDoors(HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasHandle(IsGraspable, HasParts, Mixin):
+class HasHandle(IsGraspable, HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have a handle, and are grasped at it
     when they have one.
@@ -128,7 +128,7 @@ class HasHandle(IsGraspable, HasParts, Mixin):
 
     handle: Handle | None = field(
         default=None,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The handle of the semantic annotation.
@@ -145,7 +145,7 @@ class HasHandle(IsGraspable, HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasRim(HasDrawnGraspsByDefault, HasParts, Mixin):
+class HasRim(HasDrawnGraspsByDefault, HasPhysicalParts, Mixin):
     """
     A mixin class for open containers that have a rim, and are grasped at it when they
     have one.
@@ -153,7 +153,7 @@ class HasRim(HasDrawnGraspsByDefault, HasParts, Mixin):
 
     rim: Rim | None = field(
         default=None,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The rim of the container.
@@ -177,7 +177,7 @@ class HasRim(HasDrawnGraspsByDefault, HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasHandles(HasRootBody, HasParts, Mixin):
+class HasHandles(HasRootBody, HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that may have more than one handle.
     """
@@ -186,7 +186,7 @@ class HasHandles(HasRootBody, HasParts, Mixin):
         default_factory=list,
         hash=False,
         kw_only=True,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The handles of the semantic annotation.
@@ -194,7 +194,7 @@ class HasHandles(HasRootBody, HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasLegs(HasParts, Mixin):
+class HasLegs(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have legs.
     """
@@ -203,7 +203,7 @@ class HasLegs(HasParts, Mixin):
         default_factory=list,
         hash=False,
         kw_only=True,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The legs of the semantic annotation.
@@ -211,14 +211,14 @@ class HasLegs(HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasSink(HasParts, Mixin):
+class HasSink(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that have a sink.
     """
 
     sink: Sink | None = field(
         default=None,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The sink of the semantic annotation.
@@ -226,7 +226,7 @@ class HasSink(HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasCabinets(HasParts, Mixin):
+class HasCabinets(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations built from cabinets.
     """
@@ -235,7 +235,7 @@ class HasCabinets(HasParts, Mixin):
         default_factory=list,
         hash=False,
         kw_only=True,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The cabinets the semantic annotation is built from.
@@ -243,7 +243,7 @@ class HasCabinets(HasParts, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasCounterTop(HasParts, Mixin):
+class HasCounterTop(HasPhysicalParts, Mixin):
     """
     A mixin class for semantic annotations that carry a counter top.
 
@@ -256,7 +256,7 @@ class HasCounterTop(HasParts, Mixin):
         default=None,
         hash=False,
         kw_only=True,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The counter top of the semantic annotation.

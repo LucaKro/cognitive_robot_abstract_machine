@@ -1,0 +1,83 @@
+"""
+The part-whole relationship: wholes whose fields hold their parts, such as the title and
+sections of a report or the cells of a table column.
+"""
+
+from __future__ import annotations
+
+# %% Imports
+
+from dataclasses import dataclass
+
+from typing_extensions import TYPE_CHECKING, Any
+
+from krrood.patterns.mixin import Mixin
+from krrood.patterns.semantic_relationship import (
+    HasSemanticRelationships,
+    IsSemanticRelationship,
+)
+
+if TYPE_CHECKING:
+    from krrood.class_diagrams.wrapped_field import WrappedField
+
+# %% Relationship marker
+
+
+@dataclass(kw_only=True)
+class IsPartWholeRelationship(IsSemanticRelationship):
+    """
+    Marks a field as holding a *part* of its owner (the part-whole relation).
+
+    Subclasses describe how a part relates to its whole in a domain; a field marked with
+    one of them is a part-whole relationship field as well.
+    """
+
+
+# %% Wholes
+
+
+@dataclass(eq=False, kw_only=True)
+class HasParts(HasSemanticRelationships, Mixin):
+    """
+    Base for wholes: objects whose fields marked with :class:`IsPartWholeRelationship`
+    hold their parts.
+    """
+
+    def add(self, *, part: Any, field_name: str = "") -> None:
+        """
+        Add ``part`` to the part-whole relationship field whose type accepts it.
+
+        :param part: The part to add.
+        :param field_name: The name of the part-whole relationship field to add the part
+            to, which resolves the ambiguity when several fields accept ``type(part)``.
+            When empty, the field is chosen by type alone.
+        :raises UnknownSemanticRelationshipField: If ``field_name`` names no part-whole
+            relationship field of this whole.
+        :raises NoFieldAcceptsEntity: If no part-whole relationship field accepts
+            ``type(part)``.
+        :raises SeveralFieldsAcceptEntity: If several part-whole relationship fields
+            accept ``type(part)``.
+        """
+        wrapped_field = self._choose_field_for_entity(
+            entity=part,
+            relationship_type=IsPartWholeRelationship,
+            field_name=field_name,
+        )
+        self._attach_part(part=part, wrapped_field=wrapped_field)
+        self._store_in_field(entity=part, wrapped_field=wrapped_field)
+
+    def _attach_part(self, *, part: Any, wrapped_field: WrappedField) -> None:
+        """
+        Join ``part`` to this whole before it is stored in ``wrapped_field``; a whole
+        whose parts need nothing beyond being held in a field does nothing here.
+
+        :param part: The part being added.
+        :param wrapped_field: The part-whole relationship field it is added to.
+        """
+
+    @property
+    def parts(self) -> list[Any]:
+        """
+        :return: The parts of this whole, from all of its part-whole relationship fields.
+        """
+        return self.related_entities(relationship_type=IsPartWholeRelationship)

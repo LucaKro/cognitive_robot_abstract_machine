@@ -46,7 +46,7 @@ from semantic_digital_twin.part_finding.vision_language import (
     VisionLanguagePartLocator,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
+    HasPhysicalParts,
 )
 from semantic_digital_twin.utils import create_cache_dir
 
@@ -269,7 +269,7 @@ class PartFindingServer:
             return False
         if not (
             isinstance(query.whole_type, type)
-            and issubclass(query.whole_type, HasParts)
+            and issubclass(query.whole_type, HasPhysicalParts)
         ):
             return False
         known = {

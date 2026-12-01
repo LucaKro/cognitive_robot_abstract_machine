@@ -28,7 +28,7 @@ questions = [
       "question": "What makes a dataclass field a part-whole relationship field?",
       "type": "multiple_choice",
       "answers": [
-        {"answer": "The IsPartWholeRelationship marker in the field's metadata", "correct": True},
+        {"answer": "The IsPhysicalPartWholeRelationship marker in the field's metadata", "correct": True},
         {"answer": "Its position in the class hierarchy", "correct": False},
         {"answer": "A name ending in _part", "correct": False},
         {"answer": "Being annotated with a semantic annotation type", "correct": False}
@@ -39,13 +39,13 @@ questions = [
       "type": "multiple_choice",
       "answers": [
         {"answer": "By inheriting the HasHandle mixin, which brings the field and its routing", "correct": True},
-        {"answer": "By declaring a handle field itself with IsPartWholeRelationship metadata", "correct": False},
+        {"answer": "By declaring a handle field itself with IsPhysicalPartWholeRelationship metadata", "correct": False},
         {"answer": "By calling add(handle); the field is created on demand", "correct": False},
         {"answer": "By storing the handle in a plain attribute after spawning it", "correct": False}
       ],
     },
     {
-      "question": "When is declaring your own field with IsPartWholeRelationship metadata appropriate?",
+      "question": "When is declaring your own field with IsPhysicalPartWholeRelationship metadata appropriate?",
       "type": "multiple_choice",
       "answers": [
         {"answer": "Only for a part kind that no built-in mixin covers", "correct": True},

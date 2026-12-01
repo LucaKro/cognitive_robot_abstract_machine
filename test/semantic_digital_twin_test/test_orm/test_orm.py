@@ -45,7 +45,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Handle,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
-    IsPartWholeRelationship,
+    IsPhysicalPartWholeRelationship,
 )
 from krrood.class_diagrams.class_diagram import WrappedClass
 
@@ -229,7 +229,7 @@ def _is_part_whole_relationship(annotation_type, field_name):
     Return whether ``field_name`` on ``annotation_type`` is marked as a part-whole
     relationship.
     """
-    metadata = IsPartWholeRelationship.of_field(
+    metadata = IsPhysicalPartWholeRelationship.of_field(
         clazz=annotation_type, field_name=field_name
     )
     return metadata is not None
@@ -265,7 +265,7 @@ def test_part_whole_relationship_field_survives_deepcopy():
         discovered = {
             spec.field.name
             for spec in WrappedClass(clazz=type(copied_door)).fields_with_metadata(
-                metadata_type=IsPartWholeRelationship
+                metadata_type=IsPhysicalPartWholeRelationship
             )
         }
         assert {"handle", "entry_way"} <= discovered
@@ -312,9 +312,9 @@ def test_hsrb_world(hsr_world_state_reset, session):
 
 def test_part_whole_relationship_field_metadata_survives_orm_round_trip(session):
     """
-    The part-whole relationship marker is an ``IsPartWholeRelationship`` attached
-    directly to the field's ``metadata`` mapping and lives on the dataclass definition,
-    not in the persisted row (ORMatic never inspects the field metadata).
+    The part-whole relationship marker is an ``IsPhysicalPartWholeRelationship``
+    attached directly to the field's ``metadata`` mapping and lives on the dataclass
+    definition, not in the persisted row (ORMatic never inspects the field metadata).
 
     Reconstructing an annotation from its DAO must therefore yield an instance whose
     type still carries the marker, the marked-field discovery must still find it, and
@@ -350,7 +350,7 @@ def test_part_whole_relationship_field_metadata_survives_orm_round_trip(session)
     discovered = {
         spec.field.name
         for spec in WrappedClass(clazz=type(reconstructed_door)).fields_with_metadata(
-            metadata_type=IsPartWholeRelationship
+            metadata_type=IsPhysicalPartWholeRelationship
         )
     }
     assert {"handle", "entry_way"} <= discovered

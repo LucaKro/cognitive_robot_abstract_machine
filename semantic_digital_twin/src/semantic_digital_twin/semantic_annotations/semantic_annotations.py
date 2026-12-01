@@ -31,7 +31,7 @@ from semantic_digital_twin.reasoning.predicates import InsideOf
 from semantic_digital_twin.robots.exceptions import MissingMobileBaseError
 from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
-    IsPartWholeRelationship,
+    IsPhysicalPartWholeRelationship,
 )
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasSupportingSurface,
@@ -298,7 +298,7 @@ class Aperture(HasRootRegion):
         self,
         *,
         main_has_root_body_annotation: HasRootBody,
-        relationship: IsPartWholeRelationship,
+        relationship: IsPhysicalPartWholeRelationship,
     ) -> None:
         """
         Cut this aperture out of the whole's geometry when the relationship calls for
@@ -409,7 +409,9 @@ class Door(HasHandle, HasMovableJoint):
 
     entry_way: EntryWay | None = field(
         default=None,
-        metadata=IsPartWholeRelationship(mounts_part_on_parent_of_whole=True).as_dict(),
+        metadata=IsPhysicalPartWholeRelationship(
+            mounts_part_on_parent_of_whole=True
+        ).as_dict(),
     )
     """
     The entry way of the door: the passage the door covers.
@@ -423,7 +425,7 @@ class Door(HasHandle, HasMovableJoint):
         self,
         *,
         main_has_root_body_annotation: HasRootBody,
-        relationship: IsPartWholeRelationship,
+        relationship: IsPhysicalPartWholeRelationship,
     ) -> None:
         """
         Extends :meth:`HasRootBody._mount_strategy`: an :attr:`entry_way` that still
@@ -1723,7 +1725,7 @@ class CitrusFruit(Fruit, HasPeel):
     citrus_segments: list[CitrusSegment] = field(
         default_factory=list,
         hash=False,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     """
     The segments the flesh of the citrus fruit is divided into.
