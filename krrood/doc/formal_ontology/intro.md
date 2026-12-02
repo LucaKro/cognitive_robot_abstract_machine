@@ -21,7 +21,7 @@ furniture, fruit and rooms on them.
 ## Where the term comes from
 
 Husserl introduced formal ontology as the theory of wholes and parts in the Third
-Logical Investigation {cite:p}`husserl2001logical`, and later set it against the
+Logical Investigation {cite:p}`husserl2001logical,smith1998basic,varzi2026mereology`, and later set it against the
 *material* (regional) ontologies {cite:p}`husserl1931ideas` (§§ 9, 10, 13). A material
 ontology describes one region of reality, such as physical nature, and its concepts come
 from generalising over that region: a cabinet, a door, an apple. Formal ontology describes
@@ -30,7 +30,7 @@ away all content: object, part, whole, property, relation, dependence. "Formal" 
 
 Applied ontology took this split over directly {cite:p}`guarino1998formal,smith1998basic`.
 Upper ontologies such as DOLCE {cite:p}`masolo2003wonderweb` and BFO
-{cite:p}`arp2015building` are formal ontologies, and domain ontologies specialise them.
+{cite:p}`arp2015building,otte2022bfo` are formal ontologies, and domain ontologies specialise them.
 SOMA, the ontology of everyday activities used for robots in this group, does the same on
 top of DOLCE {cite:p}`bessler2021soma`. `krrood.formal_ontology` plays that role for
 Python dataclasses: it says what a relationship between an object and the entities in its
