@@ -557,7 +557,8 @@ class HomogeneousTransformationMatrix(
 
         Composing this transformation onto an orientation is the quaternion product of
         the two rotations; the translation does not act on an orientation and is
-        dropped.
+        dropped. A twist, a screw axis or a wrench is re-expressed in this
+        transformation's reference frame.
 
         :param other: The right-hand operand.
         :return: The product, in this transformation's reference frame.
@@ -568,6 +569,8 @@ class HomogeneousTransformationMatrix(
             result = self.quaternion.multiply(other)
             result.reference_frame = self.reference_frame
             return result
+        if isinstance(other, TransformableVectorPair):
+            return other._change_frame(transformation=self)
         if isinstance(
             other,
             (Vector3, Point3, RotationMatrix, HomogeneousTransformationMatrix, Pose),
@@ -2654,7 +2657,58 @@ class Displacement(VectorPair):
 
 
 @dataclass(eq=False, init=False, repr=False, kw_only=True)
-class RigidMotionRate(VectorPair, ABC):
+class TransformableVectorPair(VectorPair, ABC):
+    """
+    A vector pair that a :class:`HomogeneousTransformationMatrix` re-expresses in its
+    reference frame, as it does a :class:`Vector3`.
+    """
+
+    @abstractmethod
+    def _change_frame(self, *, transformation: HomogeneousTransformationMatrix) -> Self:
+        """
+        :param transformation: The transformation from this pair's reference frame to
+            the frame it should be expressed in.
+        :return: The same pair, expressed in ``transformation``'s reference frame.
+        """
+
+    @classmethod
+    def _from_parts(
+        cls,
+        *,
+        rotational_part: Vector3,
+        translational_part: Vector3,
+        reference_frame: CartesianFrame3D | None,
+    ) -> Self:
+        """
+        :param rotational_part: The upper three entries.
+        :param translational_part: The lower three entries.
+        :param reference_frame: The frame along whose axes both parts are given.
+        :return: The pair of this type with these parts.
+        """
+        return cls(
+            **{
+                cls._rotational_part_name: rotational_part,
+                cls._translational_part_name: translational_part,
+            },
+            reference_frame=reference_frame,
+        )
+
+    @staticmethod
+    def _rotation_and_position(
+        transformation: HomogeneousTransformationMatrix,
+    ) -> tuple[RotationMatrix, Vector3]:
+        """
+        :param transformation: A transformation.
+        :return: Its rotation, and the position of its child frame's origin as a vector.
+        """
+        position = transformation.position
+        return transformation.rotation_matrix, Vector3(
+            x=position.x, y=position.y, z=position.z
+        )
+
+
+@dataclass(eq=False, init=False, repr=False, kw_only=True)
+class RigidMotionRate(TransformableVectorPair, ABC):
     """
     How a rigid body moves per unit of a parameter: how it turns, in the rotational
     part, and how the point of the body at the origin of the reference frame moves, in
@@ -2696,6 +2750,24 @@ class RigidMotionRate(VectorPair, ABC):
                 rotation=rotation, translation=translation
             ),
             reference_frame=self.reference_frame,
+        )
+
+    def _change_frame(self, *, transformation: HomogeneousTransformationMatrix) -> Self:
+        r"""
+        The adjoint map of ``transformation`` :cite:p:`lynch2017modern` (section
+        3.3.2.1): with its rotation :math:`R` and position :math:`p`, the rotational
+        part becomes :math:`R\,\omega` and the translational part
+        :math:`R\,v + p \times R\,\omega`.
+        """
+        rotation, position = self._rotation_and_position(transformation)
+        rotational_part = rotation @ self._rotational_part
+        translational_part = rotation @ self._translational_part + position.cross(
+            rotational_part
+        )
+        return self._from_parts(
+            rotational_part=rotational_part,
+            translational_part=translational_part,
+            reference_frame=transformation.reference_frame,
         )
 
     def turns_body(self, *, tolerance: float = 0.0) -> bool:
@@ -3024,6 +3096,88 @@ class ScrewAxis(RigidMotionRate):
             axis.
         """
         return self._integrate(parameter_change=position)
+
+
+@dataclass(eq=False, init=False, repr=False, kw_only=True)
+class Wrench(TransformableVectorPair):
+    """
+    A wrench ``(m, f)``: a force :attr:`force` acting on a body together with a torque
+    :attr:`torque` about the origin of the reference frame, both along that frame's
+    axes, such as what a force/torque sensor measures :cite:p:`lynch2017modern`
+    (section 3.4).
+    """
+
+    def __init__(
+        self,
+        *,
+        torque: Vector3 | None = None,
+        force: Vector3 | None = None,
+        reference_frame: CartesianFrame3D | None = None,
+    ) -> None:
+        """
+        :param torque: The torque about the origin of the reference frame, including the
+            moment of :attr:`force` about it, in newton meters. Defaults to none.
+        :param force: The force, in newtons. Defaults to none.
+        :param reference_frame: The frame along whose axes both are given.
+        """
+        super().__init__(
+            rotational_part=torque,
+            translational_part=force,
+            reference_frame=reference_frame,
+        )
+
+    @classproperty
+    def _rotational_part_name(cls) -> str:
+        return "torque"
+
+    @classproperty
+    def _translational_part_name(cls) -> str:
+        return "force"
+
+    @property
+    def torque(self) -> Vector3:
+        """
+        :return: The torque about the origin of the reference frame, in newton meters.
+        """
+        return self._rotational_part
+
+    @property
+    def force(self) -> Vector3:
+        """
+        :return: The force, in newtons.
+        """
+        return self._translational_part
+
+    def _change_frame(self, *, transformation: HomogeneousTransformationMatrix) -> Self:
+        r"""
+        The transpose of the adjoint map of the inverse of ``transformation``
+        :cite:p:`lynch2017modern` (section 3.4): with its rotation :math:`R` and
+        position :math:`p`, the force becomes :math:`R\,f` and the torque
+        :math:`R\,m + p \times R\,f`, the moment about the new origin.
+        """
+        rotation, position = self._rotation_and_position(transformation)
+        force = rotation @ self._translational_part
+        torque = rotation @ self._rotational_part + position.cross(force)
+        return self._from_parts(
+            rotational_part=torque,
+            translational_part=force,
+            reference_frame=transformation.reference_frame,
+        )
+
+    def generalized_force(self, *, screw_axis: ScrewAxis) -> sm.Scalar:
+        """
+        :param screw_axis: The screw axis of a joint whose child the wrench acts on, in
+            the same reference frame.
+        :return: The force (sliding joint) or torque (turning joint) the wrench exerts
+            along the joint, the power it would deliver per unit of the joint's
+            velocity :cite:p:`lynch2017modern` (section 3.4).
+        :raises ReferenceFrameMismatchError: if the wrench and ``screw_axis`` are given
+            in different reference frames.
+        """
+        self._ensure_consistent_frame([self, screw_axis])
+        return screw_axis.rotation_per_unit_position.dot(
+            self.torque
+        ) + screw_axis.translation_per_unit_position.dot(self.force)
 
 
 @dataclass(eq=False, init=False, repr=False)

@@ -14,9 +14,10 @@ from krrood_spatial_math.spatial_types import (
     Twist,
     Vector3,
     VectorPair,
+    Wrench,
 )
 
-VECTOR_PAIR_TYPES = [Displacement, Twist, ScrewAxis]
+VECTOR_PAIR_TYPES = [Displacement, Twist, ScrewAxis, Wrench]
 
 # %% the vectors of a pair
 
