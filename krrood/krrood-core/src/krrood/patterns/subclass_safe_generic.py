@@ -262,7 +262,9 @@ class SubClassSafeGeneric(ABC):
             return cls._subclass_safe_substitutions
 
         substitutions = {}
-        for base in getattr(cls, "__orig_bases__", []):
+        # A class that subscripts no base has no __orig_bases__ of its own, and the
+        # inherited one would hide every base but the first generic one
+        for base in vars(cls).get("__orig_bases__", cls.__bases__):
             base_origin, resolved_types = cls._resolve_base_origin_and_arguments(
                 base=base
             )
