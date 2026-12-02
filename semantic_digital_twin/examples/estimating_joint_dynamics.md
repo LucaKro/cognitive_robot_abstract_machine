@@ -79,6 +79,21 @@ These standard deviations cover noise, not a law that does not fit the joint. Wh
 deviates from the law, for example through friction that is not exactly Coulomb, they are too narrow.
 ```
 
+## On a robot
+
+A robot does not measure the joint directly. It measures the pose of its gripper, which holds the part,
+and the wrench at its wrist. `GraspedJointMeasurements` turns both into what the estimator takes:
+
+- `joint_position(parent_T_gripper=...)` reads the joint position from how far the gripper has turned
+  about the joint's axis (or moved along it) since the grasp began;
+- `generalized_force(wrench=..., parent_T_sensor=...)` re-expresses the wrist `Wrench` in the joint
+  parent's frame and takes the force it exerts along the joint's screw axis, see
+  [Wrenches and the force a joint feels](https://cram2.github.io/cognitive_robot_abstract_machine/krrood_spatial_math/wrenches.html).
+
+`GraspedJointMeasurements.from_connection(world=..., connection=..., gripper=...)` sets it up from a
+`ScrewAxisConnection` and the robot's gripper body when the grasp begins. The grasp has to stay rigid: a
+gripper that slips moves without the joint.
+
 ## Example
 
 The joint below follows the law of a door exactly: inertia 3.2 kg m², damping 0.8 N m s, dry friction
