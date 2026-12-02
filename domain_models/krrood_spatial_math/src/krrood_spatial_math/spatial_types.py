@@ -2755,7 +2755,7 @@ class RigidMotionRate(TransformableVectorPair, ABC):
     def _change_frame(self, *, transformation: HomogeneousTransformationMatrix) -> Self:
         r"""
         The adjoint map of ``transformation`` :cite:p:`lynch2017modern` (section
-        3.3.2.1): with its rotation :math:`R` and position :math:`p`, the rotational
+        3.3.2): with its rotation :math:`R` and position :math:`p`, the rotational
         part becomes :math:`R\,\omega` and the translational part
         :math:`R\,v + p \times R\,\omega`.
         """
