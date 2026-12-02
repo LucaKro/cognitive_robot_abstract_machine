@@ -833,6 +833,43 @@ def test_sibling_classes_each_read_back_their_own_binding():
     assert TextContainer.get_type_of_generic_parameter(parameter=ContentType) is str
 
 
+def test_a_class_combining_generic_bases_reads_back_the_binding_of_each():
+    """
+    A class that only combines bases, each binding the parameter of another generic
+    class, reads back every binding, not only those of its first generic base.
+    """
+    ContentType = TypeVar("ContentType")
+    LabelType = TypeVar("LabelType")
+
+    @dataclass(kw_only=True)
+    class Container(Generic[ContentType], SubClassSafeGeneric):
+        content: ContentType
+
+    @dataclass(kw_only=True)
+    class Labelled(Generic[LabelType], SubClassSafeGeneric):
+        label: LabelType
+
+    @dataclass(kw_only=True)
+    class TextContainer(Container[str]):
+        pass
+
+    @dataclass(kw_only=True)
+    class NumberLabelled(Labelled[int]):
+        pass
+
+    @dataclass(kw_only=True)
+    class LabelledTextContainer(TextContainer, NumberLabelled):
+        pass
+
+    assert (
+        LabelledTextContainer.get_type_of_generic_parameter(parameter=ContentType)
+        is str
+    )
+    assert (
+        LabelledTextContainer.get_type_of_generic_parameter(parameter=LabelType) is int
+    )
+
+
 def test_a_parameter_nothing_bound_reads_back_its_default():
     """
     A parameter with a default is bound to it in every class that binds nothing else,
