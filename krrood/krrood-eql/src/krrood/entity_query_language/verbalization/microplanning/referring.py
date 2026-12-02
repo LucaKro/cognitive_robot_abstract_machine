@@ -1,3 +1,8 @@
+"""
+How a verbalized query refers to its variables: the noun phrases that name a variable,
+with the restrictions and distinguishing modifiers that tell it apart from others.
+"""
+
 from __future__ import annotations
 
 import inspect
@@ -253,7 +258,7 @@ def operand_head_noun(node: Variable, edges: list[ParentEdge]) -> str:
     if sole_field is None:
         return "object"
     predicate_class = sole_field.parent._factory_
-    metadata = GrammarMetadata.of_field(
+    metadata = GrammarMetadata.attached_to_field(
         clazz=predicate_class, field_name=sole_field.field_name
     )
     if metadata is not None and metadata.display_name is not None:

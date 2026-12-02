@@ -16,6 +16,9 @@ from typing_extensions import Self
 
 from krrood.patterns.classproperty import classproperty
 from krrood.utils import recursive_subclasses
+from krrood.formal_ontology.exceptions import (
+    UnknownSemanticRelationshipField,
+)
 from semantic_digital_twin.specifications.base import SpawnSpecification
 from semantic_digital_twin.specifications.connections import (
     ActiveConnection1DOFSpecification,
@@ -57,7 +60,6 @@ from semantic_digital_twin.exceptions import (
     ParsingError,
     PartWholeCardinalityError,
     PartWholeFieldInAnnotationKwargs,
-    UnknownSemanticRelationshipField,
     UselessConceptError,
 )
 from semantic_digital_twin.robots.exceptions import (
@@ -2527,10 +2529,12 @@ def test_door_with_type_spawns_an_entry_way(empty_world):
 def test_only_aperture_fields_remove_geometry_from_the_whole():
     # The cut is declared by the relationship, not by the part's type: the same EntryWay
     # cuts a wall it is mounted into but not the door it belongs to.
-    apertures = IsPartWholeRelationship.of_field(
+    apertures = IsPartWholeRelationship.attached_to_field(
         clazz=HasApertures, field_name="apertures"
     )
-    entry_way = IsPartWholeRelationship.of_field(clazz=Door, field_name="entry_way")
+    entry_way = IsPartWholeRelationship.attached_to_field(
+        clazz=Door, field_name="entry_way"
+    )
     assert apertures.removes_part_geometry_from_whole
     assert not entry_way.removes_part_geometry_from_whole
 
