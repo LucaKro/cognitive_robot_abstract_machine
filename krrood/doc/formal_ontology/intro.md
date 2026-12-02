@@ -20,12 +20,13 @@ furniture, fruit and rooms on them.
 
 ## Where the term comes from
 
-Husserl distinguished *formal* ontology from *material* (regional) ontologies
-{cite:p}`husserl2001logical`. A material ontology describes one region of reality, such as
-nature or culture, and its concepts come from generalising over that region: a cabinet, a
-door, an apple. Formal ontology describes what holds for objects of *any* region, and its
-concepts come from abstracting away all content: object, part, whole, property, relation,
-dependence. "Formal" here means *domain-neutral*, not *formalised in logic*.
+Husserl introduced formal ontology as the theory of wholes and parts in the Third
+Logical Investigation {cite:p}`husserl2001logical`, and later set it against the
+*material* (regional) ontologies {cite:p}`husserl1931ideas` (§§ 9, 10, 13). A material
+ontology describes one region of reality, such as physical nature, and its concepts come
+from generalising over that region: a cabinet, a door, an apple. Formal ontology describes
+what holds for objects of *any* region, and its concepts come from formalising, abstracting
+away all content: object, part, whole, property, relation, dependence. "Formal" here means *domain-neutral*, not *formalised in logic*.
 
 Applied ontology took this split over directly {cite:p}`guarino1998formal,smith1998basic`.
 Upper ontologies such as DOLCE {cite:p}`masolo2003wonderweb` and BFO
