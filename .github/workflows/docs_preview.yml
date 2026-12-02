@@ -1,8 +1,8 @@
 name: Docs preview
 
 # Lives only on the fork's docs_preview branch, which is never opened as a pull request:
-# it publishes that branch's semantic_digital_twin and krrood_spatial_math books to the
-# fork's GitHub Pages, at the paths the upstream site uses, so reviewers can read pages
+# it publishes that branch's krrood, semantic_digital_twin and krrood_spatial_math books
+# to the fork's GitHub Pages, at the paths the upstream site uses, so reviewers can read pages
 # that are not merged yet.
 on:
   push:
@@ -35,6 +35,13 @@ jobs:
       use_container: true
       repo_lowercase: ${{ needs.to-lowercase.outputs.repo_lowercase }}
 
+  build-krrood-book:
+    uses: ./.github/workflows/build_doc_reusable.yml
+    with:
+      lib: krrood
+      doc_path: doc
+      artifact_name: krrood-doc
+
   build-krrood-spatial-math-book:
     uses: ./.github/workflows/build_doc_reusable.yml
     with:
@@ -43,7 +50,12 @@ jobs:
       artifact_name: krrood-spatial-math-doc
 
   deploy:
-    needs: [build-semantic-digital-twin-book, build-krrood-spatial-math-book]
+    needs:
+      [
+        build-krrood-book,
+        build-semantic-digital-twin-book,
+        build-krrood-spatial-math-book,
+      ]
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -52,6 +64,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Download the krrood book
+        uses: actions/download-artifact@v4
+        with:
+          name: krrood-doc
+          path: site/krrood
+
       - name: Download the semantic_digital_twin book
         uses: actions/download-artifact@v4
         with:
