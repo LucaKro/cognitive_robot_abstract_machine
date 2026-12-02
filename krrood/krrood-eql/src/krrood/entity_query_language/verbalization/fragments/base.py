@@ -193,7 +193,7 @@ class RoleFragment(HasText, HasNumber, HasPolarity, VerbalizationFragment):
         *attribute_name*, else *attribute_name* unchanged."""
         if owner is None:
             return attribute_name
-        grammar_metadata = GrammarMetadata.of_field(
+        grammar_metadata = GrammarMetadata.attached_to_field(
             clazz=owner, field_name=attribute_name
         )
         if grammar_metadata is None or grammar_metadata.display_name is None:

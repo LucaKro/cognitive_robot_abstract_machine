@@ -10,10 +10,12 @@ from typing_extensions import TypeVar, TYPE_CHECKING, Any
 
 from krrood.class_diagrams.class_diagram import WrappedClass
 from krrood.class_diagrams.wrapped_field import WrappedField
+from krrood.formal_ontology.exceptions import (
+    UnknownSemanticRelationshipField,
+)
 from semantic_digital_twin.exceptions import (
     PartWholeCardinalityError,
     PartWholeFieldInAnnotationKwargs,
-    UnknownSemanticRelationshipField,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
     IsPartWholeRelationship,
@@ -211,7 +213,7 @@ class SemanticAnnotationWithRootSpecification(SpawnSpecification[TSemanticAnnota
             wrapped_field = part_whole_fields_by_name.get(binding.field_name)
             if wrapped_field is None:
                 raise UnknownSemanticRelationshipField(
-                    annotation=annotation_type,
+                    subject_type=annotation_type,
                     field_name=binding.field_name,
                     relationship_type=IsPartWholeRelationship,
                     available_fields=list(part_whole_fields_by_name),

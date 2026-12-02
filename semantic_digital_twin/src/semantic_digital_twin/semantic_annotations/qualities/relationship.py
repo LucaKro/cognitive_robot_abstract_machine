@@ -8,23 +8,37 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from typing_extensions import Generic, TypeVar
+
 from krrood.patterns.mixin import Mixin
+from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from semantic_digital_twin.semantic_annotations.qualities.relationship_marker import (
     IsQualityRelationship,
 )
 from semantic_digital_twin.semantic_annotations.qualities.quality import Quality
-from semantic_digital_twin.semantic_annotations.semantic_relationship import (
+from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
 )
+from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
 from semantic_digital_twin.world_description.world_modification import (
     synchronized_attribute_modification,
 )
 
 # %% Quality relationship
 
+TQualityRelationship = TypeVar(
+    "TQualityRelationship", bound=IsQualityRelationship, default=IsQualityRelationship
+)
+
 
 @dataclass(eq=False, kw_only=True)
-class HasQualities(HasSemanticRelationships, Mixin):
+class HasQualities(
+    SemanticAnnotation,
+    HasSemanticRelationships,
+    Generic[TQualityRelationship],
+    SubClassSafeGeneric,
+    Mixin,
+):
     """
     Base for annotations that have qualities (the quality relation).
 
@@ -54,7 +68,9 @@ class HasQualities(HasSemanticRelationships, Mixin):
         """
         wrapped_field = self._choose_field_for_entity(
             entity=quality,
-            relationship_type=IsQualityRelationship,
+            relationship_type=self.get_type_of_generic_parameter(
+                parameter=TQualityRelationship
+            ),
             field_name=field_name,
         )
         self._store_in_field(entity=quality, wrapped_field=wrapped_field)
@@ -64,4 +80,8 @@ class HasQualities(HasSemanticRelationships, Mixin):
         """
         :return: The qualities of this annotation, from all of its quality fields.
         """
-        return self.related_entities(relationship_type=IsQualityRelationship)
+        return self.related_entities(
+            relationship_type=self.get_type_of_generic_parameter(
+                parameter=TQualityRelationship
+            )
+        )

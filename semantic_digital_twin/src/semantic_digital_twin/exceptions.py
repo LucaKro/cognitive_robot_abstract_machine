@@ -22,9 +22,6 @@ from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 
 if TYPE_CHECKING:
     from krrood_spatial_math.spatial_types import ScrewAxis
-    from semantic_digital_twin.semantic_annotations.semantic_relationship import (
-        IsSemanticRelationship,
-    )
     from semantic_digital_twin.input_synchronization import InputSynchronizer
     from semantic_digital_twin.semantic_annotations.mixins import (
         HasRootBody,
@@ -960,122 +957,6 @@ class MismatchingWorld(UsageError):
             "bring everything into one world first, e.g. with "
             "world.merge_world(other_world) or world.merge_world_at_pose(other_world, pose)."
         )
-
-
-@dataclass(kw_only=True)
-class UnknownSemanticRelationshipField(UsageError):
-    """
-    Raised when a field name is given that is not a field of the annotation for the kind
-    of semantic relationship asked about.
-    """
-
-    annotation: type[SemanticAnnotation]
-    """
-    The annotation type whose field was asked for.
-    """
-
-    field_name: str
-    """
-    The field name that is not a field of the kind of relationship.
-    """
-
-    relationship_type: type[IsSemanticRelationship]
-    """
-    The kind of semantic relationship the field was asked for.
-    """
-
-    available_fields: list[str]
-    """
-    The names of the annotation's fields of that kind of relationship.
-    """
-
-    def error_message(self) -> str:
-        return (
-            f"{self.annotation.__name__} has no field '{self.field_name}' marked "
-            f"{self.relationship_type.__name__}."
-        )
-
-    def suggest_correction(self) -> str:
-        return (
-            f"The fields marked {self.relationship_type.__name__} are: "
-            f"{', '.join(self.available_fields) or '(none)'}."
-        )
-
-
-@dataclass(kw_only=True)
-class NoFieldAcceptsEntity(UsageError):
-    """
-    Raised when an entity is to be related to an annotation, but no field of the
-    annotation for that kind of semantic relationship accepts its type.
-    """
-
-    annotation: SemanticAnnotation
-    """
-    The annotation the entity was to be related to.
-    """
-
-    entity: Any
-    """
-    The entity no field accepts.
-    """
-
-    relationship_type: type[IsSemanticRelationship]
-    """
-    The kind of semantic relationship the entity was to be related by.
-    """
-
-    def error_message(self) -> str:
-        return (
-            f"{type(self.entity).__name__} cannot be related to "
-            f"{type(self.annotation).__name__}: none of its fields marked "
-            f"{self.relationship_type.__name__} accepts it."
-        )
-
-    def suggest_correction(self) -> str:
-        return (
-            f"Check the mixins of {type(self.annotation).__name__} for its fields marked "
-            f"{self.relationship_type.__name__}, and add a mixin for "
-            f"{type(self.entity).__name__} where it belongs."
-        )
-
-
-@dataclass(kw_only=True)
-class SeveralFieldsAcceptEntity(UsageError):
-    """
-    Raised when an entity is to be related to an annotation, but several fields of the
-    annotation for that kind of semantic relationship accept its type.
-    """
-
-    annotation: SemanticAnnotation
-    """
-    The annotation the entity was to be related to.
-    """
-
-    entity: Any
-    """
-    The entity several fields accept.
-    """
-
-    relationship_type: type[IsSemanticRelationship]
-    """
-    The kind of semantic relationship the entity was to be related by.
-    """
-
-    field_names: list[str]
-    """
-    The names of the fields that accept the entity.
-    """
-
-    def error_message(self) -> str:
-        return (
-            f"{type(self.entity).__name__} cannot be related to "
-            f"{type(self.annotation).__name__} unambiguously: its fields "
-            f"{', '.join(self.field_names)}, marked {self.relationship_type.__name__}, "
-            f"all accept it."
-        )
-
-    def suggest_correction(self) -> str:
-        return f"Pass field_name to choose one of {', '.join(self.field_names)}."
 
 
 @dataclass
