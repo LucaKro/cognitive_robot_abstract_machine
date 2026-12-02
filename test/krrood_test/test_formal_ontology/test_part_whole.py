@@ -10,7 +10,14 @@ import pytest
 
 from krrood.formal_ontology.exceptions import NoFieldAcceptsEntity
 
-from ..dataset.part_whole import Caption, Column, Table, TableThatAttachesItsColumns
+from ..dataset.part_whole import (
+    Caption,
+    Column,
+    ColumnSequence,
+    IsOrderedPartWholeRelationship,
+    Table,
+    TableThatAttachesItsColumns,
+)
 
 # %% Parts
 
@@ -62,3 +69,20 @@ def test_something_that_is_no_part_of_the_whole_is_refused():
     """
     with pytest.raises(NoFieldAcceptsEntity):
         Table().add(part="Name")
+
+
+# %% Narrower kinds
+
+
+def test_a_whole_inherits_the_narrower_kind_its_domain_binds():
+    """
+    A column sequence inherits the ordered kind from its domain's owner class and adds
+    its parts to the fields of that kind.
+    """
+    column = Column(header="Name")
+    sequence = ColumnSequence()
+
+    sequence.add(part=column)
+
+    assert ColumnSequence.owned_relationship_types() == [IsOrderedPartWholeRelationship]
+    assert sequence.parts == [column]

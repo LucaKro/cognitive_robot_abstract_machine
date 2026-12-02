@@ -25,6 +25,16 @@ class IsOrderedPartWholeRelationship(IsPartWholeRelationship):
     """
 
 
+# %% Owner of the ordered kind
+
+
+@dataclass(eq=False, kw_only=True)
+class HasOrderedParts(HasParts[IsOrderedPartWholeRelationship]):
+    """
+    Wholes whose parts are all ordered, binding the narrower kind once for its subclasses.
+    """
+
+
 # %% Parts
 
 
@@ -89,3 +99,17 @@ class TableThatAttachesItsColumns(Table):
 
     def _attach_part(self, *, part: Any, wrapped_field: WrappedField) -> None:
         part.table = self
+
+
+@dataclass(eq=False, kw_only=True)
+class ColumnSequence(HasOrderedParts):
+    """
+    A whole that holds only columns, in order.
+    """
+
+    columns: list[Column] = field(
+        default_factory=list, metadata=IsOrderedPartWholeRelationship().as_dict()
+    )
+    """
+    The columns, from left to right.
+    """
