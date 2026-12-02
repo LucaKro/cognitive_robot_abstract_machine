@@ -25,13 +25,13 @@ from semantic_digital_twin.exceptions import (
 )
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
+    HasPhysicalParts,
 )
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasCaseAsRootBody,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
-    IsPartWholeRelationship,
+    IsPhysicalPartWholeRelationship,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     DoubleDoor,
@@ -1208,7 +1208,9 @@ class TestFactories(unittest.TestCase):
 
 
 @dataclass(eq=False)
-class _AnnotationWithOverlappingPartWholeRelationshipFields(HasRootBody, HasParts):
+class _AnnotationWithOverlappingPartWholeRelationshipFields(
+    HasRootBody, HasPhysicalParts
+):
     """
     Throwaway whole whose two part-whole relationship fields have overlapping element
     types (``DoorWithType`` is a subclass of ``Door``), so a ``DoorWithType`` matches
@@ -1217,11 +1219,11 @@ class _AnnotationWithOverlappingPartWholeRelationshipFields(HasRootBody, HasPart
 
     door: Door | None = field(
         default=None,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
     typed_door: DoorWithType | None = field(
         default=None,
-        metadata=IsPartWholeRelationship().as_dict(),
+        metadata=IsPhysicalPartWholeRelationship().as_dict(),
     )
 
 

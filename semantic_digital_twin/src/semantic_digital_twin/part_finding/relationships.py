@@ -18,10 +18,10 @@ from semantic_digital_twin.exceptions import (
 )
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
+    HasPhysicalParts,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
-    IsPartWholeRelationship,
+    IsPhysicalPartWholeRelationship,
 )
 
 
@@ -42,7 +42,7 @@ class PartRelationshipInspector:
 
     @classmethod
     def all_of_type(
-        cls, *, whole_type: type[HasParts]
+        cls, *, whole_type: type[HasPhysicalParts]
     ) -> list[PartRelationshipInspector]:
         """
         :param whole_type: A type of annotation.
@@ -52,14 +52,14 @@ class PartRelationshipInspector:
         return [
             cls(relationship_field=wrapped_field)
             for wrapped_field in whole_type.semantic_relationship_fields(
-                relationship_type=IsPartWholeRelationship
+                relationship_type=IsPhysicalPartWholeRelationship
             )
             if issubclass(wrapped_field.type_endpoint, HasRootBody)
         ]
 
     @classmethod
     def named(
-        cls, *, whole_type: type[HasParts], name: str
+        cls, *, whole_type: type[HasPhysicalParts], name: str
     ) -> PartRelationshipInspector:
         """
         :param whole_type: A type of annotation.
@@ -73,7 +73,7 @@ class PartRelationshipInspector:
         raise UnknownSemanticRelationshipField(
             subject_type=whole_type,
             field_name=name,
-            relationship_type=IsPartWholeRelationship,
+            relationship_type=IsPhysicalPartWholeRelationship,
             available_fields=[relationship.name for relationship in relationships],
         )
 
@@ -81,7 +81,7 @@ class PartRelationshipInspector:
     def from_part_type(
         cls,
         *,
-        whole_type: type[HasParts],
+        whole_type: type[HasPhysicalParts],
         part_type: type[HasRootBody],
         name: str = "",
     ) -> PartRelationshipInspector:
@@ -143,7 +143,7 @@ class PartRelationshipInspector:
         """
         return self.relationship_field.is_optional or self.holds_many
 
-    def held_parts(self, *, whole: HasParts) -> list[HasRootBody]:
+    def held_parts(self, *, whole: HasPhysicalParts) -> list[HasRootBody]:
         """
         :param whole: An annotation of the type this relationship belongs to.
         :return: The parts the annotation has in this relationship.
@@ -153,7 +153,7 @@ class PartRelationshipInspector:
             return list(value)
         return [] if value is None else [value]
 
-    def is_filled_in(self, *, whole: HasParts) -> bool:
+    def is_filled_in(self, *, whole: HasPhysicalParts) -> bool:
         """
         :param whole: An annotation of the type this relationship belongs to.
         :return: Whether the annotation has a part in this relationship already.

@@ -22,7 +22,7 @@ from scipy.spatial import cKDTree
 from semantic_digital_twin.part_finding.relationships import PartRelationshipInspector
 from semantic_digital_twin.part_finding.splitting import PartFinder, MeshSplit
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
+    HasPhysicalParts,
 )
 
 # %% the question and its answer
@@ -46,7 +46,7 @@ class PartQuery:
     The mesh's triangles, as rows of three indices into :attr:`vertices`.
     """
 
-    whole_type: type[HasParts]
+    whole_type: type[HasPhysicalParts]
     """
     The type of annotation the mesh belongs to.
     """
@@ -60,7 +60,7 @@ class PartQuery:
     def from_mesh(
         cls,
         mesh: trimesh.Trimesh,
-        whole_type: type[HasParts],
+        whole_type: type[HasPhysicalParts],
         relationship_names: list[str],
     ) -> PartQuery:
         """

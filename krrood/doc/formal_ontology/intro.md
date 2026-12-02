@@ -215,3 +215,102 @@ instead of description logic:
 - **Kinds form a hierarchy.** A field marked with a subclass of a kind of relationship
   is found when asking for the kind itself, as statements of an OWL sub-property
   (`rdfs:subPropertyOf`) are statements of its super-property too.
+
+## The part-whole relationship
+
+The part-whole relationship is the kind of semantic relationship between a whole and its
+parts. A field marked with
+{py:class}`~krrood.formal_ontology.part_whole.IsPartWholeRelationship` holds parts of its
+owner, and a class with such fields inherits
+{py:class}`~krrood.formal_ontology.part_whole.HasParts`, which adds a part to the field
+that accepts it and lists all parts. A domain specialises the relationship by subclassing
+the marker; the fields it marks are part-whole fields all the same.
+
+```{code-cell} ipython3
+from krrood.formal_ontology.part_whole import HasParts, IsPartWholeRelationship
+
+
+@dataclass(kw_only=True)
+class IsOrderedPartWholeRelationship(IsPartWholeRelationship):
+    """Marks a field as holding parts whose order matters."""
+
+
+@dataclass(kw_only=True)
+class Caption:
+    text: str
+
+
+@dataclass(kw_only=True)
+class Column:
+    header: str
+
+
+@dataclass(eq=False, kw_only=True)
+class Table(HasParts):
+    caption: Caption | None = field(
+        default=None, metadata=IsPartWholeRelationship().as_dict()
+    )
+    columns: list[Column] = field(
+        default_factory=list, metadata=IsOrderedPartWholeRelationship().as_dict()
+    )
+
+
+table = Table()
+table.add(part=Caption(text="Results"))
+table.add(part=Column(header="Name"))
+table.add(part=Column(header="Value"))
+table.parts
+```
+
+A whole whose parts need more than being held in a field, such as a physical part that
+has to be attached to its whole, overrides
+{py:meth}`~krrood.formal_ontology.part_whole.HasParts._attach_part`, which
+{py:meth}`~krrood.formal_ontology.part_whole.HasParts.add` calls before storing the part.
+The semantic digital twin's `HasPhysicalParts` mounts a part into the world's kinematic
+structure there.
+
+### Compared with mereology
+
+Mereology, the formal theory of parts and wholes, treats parthood as a partial order:
+reflexive, antisymmetric and transitive {cite:p}`simons1987parts,cotnoir2021mereology`.
+*Proper* parthood leaves out a thing being part of itself. Theories then differ in what
+they add, such as *extensionality* (wholes with the same parts are the same) and
+*unrestricted composition* (any things together make up a whole). `HasParts` is much
+weaker on purpose:
+
+- **Direct parts.** A whole's fields hold its direct proper parts: a whole is not listed
+  among its own parts, and the parts of its parts are not listed either. Nothing computes
+  the transitive closure.
+- **Not enforced.** Nothing stops a whole from holding itself, or two wholes from holding
+  each other. The asymmetry of proper parthood is left to the domain.
+- **No extensionality.** Two wholes with the same parts are not the same whole. What
+  identifies a whole is up to its class: in the semantic digital twin, a rooted
+  annotation is identified by its type and root, so it stays the same while its parts
+  change, as Simons argues ordinary objects do {cite:p}`simons1987parts`.
+- **No unrestricted composition.** Parts make up a whole only when an object of a class
+  with part-whole fields is created for them.
+- **Parthood now.** A field holds what is a part at present. Ontologies of objects that
+  persist through change, such as DOLCE {cite:p}`masolo2003wonderweb` and BFO
+  {cite:p}`arp2015building`, index parthood to times instead; nothing here keeps a
+  history of parts.
+
+### Compared with kinds of part-whole relation
+
+Ordinary "part of" covers several relations that behave differently. Winston, Chaffin
+and Herrmann distinguish six {cite:p}`winston1987taxonomy`: component–integral object
+(handle–cup), member–collection (tree–forest), portion–mass (slice–pie), stuff–object
+(gin–martini), feature–activity (paying–shopping) and place–area (Everglades–Florida).
+Mixing them breaks transitivity: a nose is part of a person and a person is a member of a
+faculty, but the nose is no part of the faculty. Keet and Artale separate the transitive
+mereological relations from the meronymic ones, such as membership, that are not
+{cite:p}`keet2008representing`.
+
+`IsPartWholeRelationship` does not say which of these a field stands for; a domain can
+tell them apart by subclassing it. Because parthood is never closed under transitivity
+here, mixing kinds cannot lead to wrong conclusions such as the nose being part of the
+faculty. The semantic digital twin's `IsPhysicalPartWholeRelationship` is a domain kind
+rather than one of Winston's: it says that a part is mounted into the world. Most of its
+uses are component–integral object relations, such as the handle of a drawer. Entry
+ways are not: an entry way of a wall, or the passage a door covers, is an aperture, which
+Casati and Varzi treat as an immaterial particular hosted by an object rather than a part
+of it {cite:p}`casati1994holes`.

@@ -15,7 +15,7 @@ from semantic_digital_twin.part_finding.annotation_part_finder import (
 from semantic_digital_twin.part_finding.splitting import PartSplitter
 from semantic_digital_twin.pipeline.pipeline import Step
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
+    HasPhysicalParts,
 )
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ class FindParts(Step):
     it does not have yet.
     """
 
-    whole_type: type[HasParts]
+    whole_type: type[HasPhysicalParts]
     """
     The type of annotation whose parts are found.
     """
@@ -52,7 +52,7 @@ class SplitPartFromShape(Step):
     as a body of its own.
     """
 
-    whole_type: type[HasParts]
+    whole_type: type[HasPhysicalParts]
     """
     The type of annotation whose shapes are split.
     """

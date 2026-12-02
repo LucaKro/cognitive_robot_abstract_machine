@@ -20,7 +20,7 @@ from semantic_digital_twin.part_finding.locating import (
 from semantic_digital_twin.part_finding.splitting import PartSplitter
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
+    HasPhysicalParts,
 )
 
 
@@ -56,7 +56,7 @@ class AnnotationPartFinder:
     :attr:`~semantic_digital_twin.part_finding.splitting.PartSplitter.decomposer`.
     """
 
-    def find_parts(self, *, whole: HasParts) -> list[HasRootBody]:
+    def find_parts(self, *, whole: HasPhysicalParts) -> list[HasRootBody]:
         """
         Find the parts the annotation lacks in the shape of its root body, split each
         off into a body of its own, and add it to the annotation.
@@ -84,7 +84,7 @@ class AnnotationPartFinder:
         return parts
 
     def _add(
-        self, whole: HasParts, query: PartQuery, located: LocatedPart
+        self, whole: HasPhysicalParts, query: PartQuery, located: LocatedPart
     ) -> HasRootBody | None:
         """
         :param whole: The annotation the part was located in.

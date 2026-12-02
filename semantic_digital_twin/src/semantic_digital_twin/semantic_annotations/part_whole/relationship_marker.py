@@ -1,5 +1,5 @@
 """
-The marker of the fields of a whole that hold its parts.
+The marker of the fields of a physical whole that hold its parts.
 """
 
 from __future__ import annotations
@@ -8,21 +8,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from krrood.formal_ontology.semantic_relationship import (
-    IsSemanticRelationship,
-)
+from krrood.formal_ontology.part_whole import IsPartWholeRelationship
 
 # %% Relationship marker
 
 
 @dataclass(kw_only=True)
-class IsPartWholeRelationship(IsSemanticRelationship):
+class IsPhysicalPartWholeRelationship(IsPartWholeRelationship):
     """
-    Marks a field as holding a structural *part* of its owner (the part-whole relation).
-
-    The relation is signalled by the presence of an instance of this class in the
-    field's ``metadata`` mapping (attach it with :meth:`~FieldMetadata.as_dict`), and
-    the instance describes how mounting a part into that field affects the whole.
+    Marks a field as holding a physical *part* of its owner, which is mounted into the
+    world's kinematic structure; the instance describes how mounting a part into that
+    field affects the whole.
     """
 
     removes_part_geometry_from_whole: bool = False

@@ -65,7 +65,7 @@ from semantic_digital_twin.semantic_annotations.qualities.mixins import (
     HasMaterialElasticity,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
-    IsPartWholeRelationship,
+    IsPhysicalPartWholeRelationship,
 )
 from krrood_spatial_math.spatial_types import (
     LineSegment3,
@@ -299,12 +299,12 @@ class HasRootKinematicStructureEntity(
         self,
         *,
         main_has_root_body_annotation: HasRootBody,
-        relationship: IsPartWholeRelationship,
+        relationship: IsPhysicalPartWholeRelationship,
     ) -> None:
         """
         Realize this part's relationship to the whole in the kinematic structure: it
         becomes a kinematic child of the whole, or of the whole's parent when
-        :attr:`~IsPartWholeRelationship.mounts_part_on_parent_of_whole` is set, keeping
+        :attr:`~IsPhysicalPartWholeRelationship.mounts_part_on_parent_of_whole` is set, keeping
         its connection type and pose. Parts such as apertures that cut the whole override this.
 
         :param main_has_root_body_annotation: The annotation (the whole) this one is
