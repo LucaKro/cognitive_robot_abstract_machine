@@ -1,5 +1,5 @@
 """
-A document whose fields relate it to its components and to its authors by two kinds of
+A document whose fields relate it to its components and to its qualities by two kinds of
 semantic relationship, for the tests of
 :mod:`krrood.formal_ontology.semantic_relationship`.
 """
@@ -36,9 +36,9 @@ class IsEditorialComponentRelationship(IsComponentRelationship):
 
 
 @dataclass(kw_only=True)
-class IsAuthorshipRelationship(IsSemanticRelationship):
+class IsQualityRelationship(IsSemanticRelationship):
     """
-    Marks a field as holding an author of a document.
+    Marks a field as holding a quality of a document.
     """
 
 
@@ -77,14 +77,14 @@ class Appendix(Section):
 
 
 @dataclass(kw_only=True)
-class Author:
+class Language:
     """
-    A person who wrote a document.
+    The language a document is written in, a quality of the document.
     """
 
-    full_name: str
+    name: str
     """
-    The name of the person.
+    The name of the language.
     """
 
 
@@ -95,10 +95,10 @@ TComponentRelationship = TypeVar(
     bound=IsComponentRelationship,
     default=IsComponentRelationship,
 )
-TAuthorshipRelationship = TypeVar(
-    "TAuthorshipRelationship",
-    bound=IsAuthorshipRelationship,
-    default=IsAuthorshipRelationship,
+TQualityRelationship = TypeVar(
+    "TQualityRelationship",
+    bound=IsQualityRelationship,
+    default=IsQualityRelationship,
 )
 
 
@@ -129,11 +129,11 @@ class HasComponents(
 
 
 @dataclass(eq=False, kw_only=True)
-class HasAuthors(
-    HasSemanticRelationships, Generic[TAuthorshipRelationship], SubClassSafeGeneric
+class HasQualities(
+    HasSemanticRelationships, Generic[TQualityRelationship], SubClassSafeGeneric
 ):
     """
-    Owner class of the authorship relationship: a document with authors.
+    Owner class of the quality relationship: a bearer of qualities.
     """
 
 
@@ -141,9 +141,9 @@ class HasAuthors(
 
 
 @dataclass(eq=False, kw_only=True)
-class Report(HasComponents, HasAuthors):
+class Report(HasComponents, HasQualities):
     """
-    A document with components and authors.
+    A document with components and qualities.
     """
 
     title: Title | None = field(
@@ -167,11 +167,11 @@ class Report(HasComponents, HasAuthors):
     The appendices of the report.
     """
 
-    authors: list[Author] = field(
-        default_factory=list, metadata=IsAuthorshipRelationship().as_dict()
+    language: Language | None = field(
+        default=None, metadata=IsQualityRelationship().as_dict()
     )
     """
-    The people who wrote the report.
+    The language the report is written in.
     """
 
 
@@ -193,12 +193,12 @@ class EditedVolume(HasComponents[IsEditorialComponentRelationship]):
 @dataclass(eq=False, kw_only=True)
 class Memo:
     """
-    A document with an author field, but without the owner class of authorship.
+    A document with a quality field, but without the owner class of qualities.
     """
 
-    author: Author | None = field(
-        default=None, metadata=IsAuthorshipRelationship().as_dict()
+    language: Language | None = field(
+        default=None, metadata=IsQualityRelationship().as_dict()
     )
     """
-    The person who wrote the memo.
+    The language the memo is written in.
     """
