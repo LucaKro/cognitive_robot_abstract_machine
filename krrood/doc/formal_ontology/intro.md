@@ -30,7 +30,7 @@ away all content: object, part, whole, property, relation, dependence. "Formal" 
 
 Applied ontology took this split over directly {cite:p}`guarino1998formal,smith1998basic`.
 Upper ontologies such as DOLCE {cite:p}`masolo2003wonderweb` and BFO
-{cite:p}`arp2015building,otte2022bfo` are formal ontologies, and domain ontologies specialise them.
+{cite:p}`otte2022bfo` are formal ontologies, and domain ontologies specialise them.
 SOMA, the ontology of everyday activities used for robots in this group, does the same on
 top of DOLCE {cite:p}`bessler2021soma`. `krrood.formal_ontology` plays that role for
 Python dataclasses: it says what a relationship between an object and the entities in its
@@ -44,10 +44,10 @@ qualities, or its authors. Each kind of relationship is a subclass of
 {py:class}`~krrood.formal_ontology.semantic_relationship.IsSemanticRelationship`, attached
 to a field as metadata.
 
-Each kind also has an *owner class*, the class every class with fields of that kind
-inherits: it is what such a class *is*, and it carries the methods of the kind. For the
-part-whole relationship that is a whole with its parts, for authorship a document with
-its authors. An owner class inherits
+Each kind also has an *owner class*, which every class with a field of that kind must
+subclass: it is what such a class *is*, and it carries the methods of the kind. A class
+with a part-whole field subclasses `HasParts`, a whole with its parts; a class with an
+authorship field subclasses `HasAuthors`, a document with its authors. An owner class inherits
 {py:class}`~krrood.formal_ontology.semantic_relationship.HasSemanticRelationships` and
 declares a type parameter for its kind, with the kind itself as default, so inheriting
 it binds nothing explicitly.
@@ -150,9 +150,10 @@ report.editor
 
 An editor is also an author, so both fields accept one, and the caller has to choose.
 
-### Marking a field and inheriting its owner class
+### Why a class both marks its fields and subclasses an owner class
 
-Marking a field and inheriting the owner class of its kind state the same thing twice.
+Marking a field as, say, authorship and subclassing `HasAuthors` state the same thing
+twice.
 In OWL, "a document with authors" would be a *defined* class, which a reasoner infers
 from the relations an individual has; here it is *asserted* by inheriting, because a
 class to type against and to query for is worth more than the redundancy. To keep the two
@@ -194,25 +195,17 @@ to it as to any other quality.
 
 ## Compared with ontology languages
 
-A kind of semantic relationship corresponds to an *object property* of OWL
-{cite:p}`w3c2012owl2`, or to a relation of DOLCE such as *part* or *quality*
-{cite:p}`masolo2003wonderweb`. The differences come from building on Python classes
-instead of description logic:
+Each kind of semantic relationship plays the role an *object property* plays in OWL
+{cite:p}`w3c2012owl2`. Two of the kinds match relations of DOLCE
+{cite:p}`masolo2003wonderweb`: the part-whole relationship its *parthood*, and the
+quality relationship its *quality inherence*. Two differences matter in practice:
 
-- **Declared on the owner's class.** A field's type restricts what it may hold, as an
-  `owl:allValuesFrom` restriction on the owner's class restricts the range of a property
-  there. A single-valued field allows at most one entity, a list field any number.
 - **No assumption about absence.** A field that holds nothing does not say whether the
   object is related to nothing or the relation is not known yet, as when a handle has not
   been perceived. The reader decides: a query that treats an empty field as "has none"
   reasons under a closed world, while OWL always assumes an open one.
-- **Stored in one direction.** A relationship is stored only on its owner, so it cannot
-  drift apart from an inverse such as OWL's `owl:inverseOf`. The inverse is a query: the
-  drawer whose handle is this handle.
-- **Inference per kind.** Composition and transitivity make sense for some kinds and not
-  others: parts of parts are parts, within one kind of part-whole relation, but the
-  author of an author is no author. Whatever a kind infers, it does for itself; the
-  semantic relationship as such infers nothing.
-- **Kinds form a hierarchy.** A field marked with a subclass of a kind of relationship
-  is found when asking for the kind itself, as statements of an OWL sub-property
-  (`rdfs:subPropertyOf`) are statements of its super-property too.
+- **Inference per kind.** What follows from a relationship depends on its kind, and does
+  not carry over to another kind: whether the parts of a cabinet's drawer count as parts
+  of the cabinet is a question for the part-whole relationship alone, while the mass
+  density of the drawer is no quality of the cabinet either way. Whatever a kind infers,
+  it does for itself; the semantic relationship as such infers nothing.
