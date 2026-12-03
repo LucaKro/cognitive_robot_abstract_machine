@@ -35,7 +35,7 @@ def test_field_keeps_its_declared_default():
 
 
 def test_field_keeps_its_metadata():
-    assert JSONMetadata.of_field(
+    assert JSONMetadata.attached_to_field(
         clazz=HolderOfValueKeptInStorage, field_name="value"
     ) == JSONMetadata(serialize=False)
 

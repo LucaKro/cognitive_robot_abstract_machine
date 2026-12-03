@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import pytest
 
-from semantic_digital_twin.exceptions import NoFieldAcceptsEntity
+from krrood.formal_ontology.exceptions import (
+    NoFieldAcceptsEntity,
+)
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Apple,
     Avocado,

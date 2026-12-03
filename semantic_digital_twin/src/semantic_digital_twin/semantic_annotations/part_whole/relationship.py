@@ -8,14 +8,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from typing_extensions import Generic, TypeVar
+
 from krrood.patterns.mixin import Mixin
+from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasRootKinematicStructureEntity,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
     IsPartWholeRelationship,
 )
-from semantic_digital_twin.semantic_annotations.semantic_relationship import (
+from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
 )
 from semantic_digital_twin.world_description.world_modification import (
@@ -24,9 +27,21 @@ from semantic_digital_twin.world_description.world_modification import (
 
 # %% Part-whole relationship
 
+TPartWholeRelationship = TypeVar(
+    "TPartWholeRelationship",
+    bound=IsPartWholeRelationship,
+    default=IsPartWholeRelationship,
+)
+
 
 @dataclass(eq=False, kw_only=True)
-class HasParts(HasRootKinematicStructureEntity, HasSemanticRelationships, Mixin):
+class HasParts(
+    HasRootKinematicStructureEntity,
+    HasSemanticRelationships,
+    Generic[TPartWholeRelationship],
+    SubClassSafeGeneric,
+    Mixin,
+):
     """
     Base for annotations that have structural *parts* (the part-whole relation).
 
@@ -58,12 +73,14 @@ class HasParts(HasRootKinematicStructureEntity, HasSemanticRelationships, Mixin)
         """
         wrapped_field = self._choose_field_for_entity(
             entity=part,
-            relationship_type=IsPartWholeRelationship,
+            relationship_type=self.get_type_of_generic_parameter(
+                parameter=TPartWholeRelationship
+            ),
             field_name=field_name,
         )
         part._mount_strategy(
             main_has_root_body_annotation=self,
-            relationship=IsPartWholeRelationship.of_wrapped_field(
+            relationship=IsPartWholeRelationship.attached_to_wrapped_field(
                 wrapped_field=wrapped_field
             ),
         )
@@ -75,4 +92,8 @@ class HasParts(HasRootKinematicStructureEntity, HasSemanticRelationships, Mixin)
         :return: The structural parts of this annotation, from all of its part-whole
             relationship fields.
         """
-        return self.related_entities(relationship_type=IsPartWholeRelationship)
+        return self.related_entities(
+            relationship_type=self.get_type_of_generic_parameter(
+                parameter=TPartWholeRelationship
+            )
+        )

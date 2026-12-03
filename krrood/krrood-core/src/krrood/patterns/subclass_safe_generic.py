@@ -302,15 +302,19 @@ class SubClassSafeGeneric(ABC):
         Read back the type this class binds one type parameter to.
 
         The parameter may be declared anywhere in the inheritance chain, so a class that
-        binds its own parameter still reports what its bases bound theirs to.
+        binds its own parameter still reports what its bases bound theirs to. A
+        parameter nothing binds is bound to its default, if it has one.
 
         :param parameter: The type parameter to read.
         :return: The concrete type it is bound to.
         :raises UnboundGenericParameter: If it is bound to no concrete type.
         """
-        if not cls.binds_generic_parameter(parameter=parameter):
-            raise UnboundGenericParameter(affected_class=cls, parameter=parameter)
-        return cls._get_generic_type_substitutions()[parameter]
+        if cls.binds_generic_parameter(parameter=parameter):
+            return cls._get_generic_type_substitutions()[parameter]
+        # A TypeVar of the standard typing module before Python 3.13 has no default
+        if hasattr(parameter, "has_default") and parameter.has_default():
+            return parameter.__default__
+        raise UnboundGenericParameter(affected_class=cls, parameter=parameter)
 
     @classmethod
     def binds_generic_parameter(cls, *, parameter: TypeVar) -> bool:
@@ -408,7 +412,9 @@ class SubClassSafeGeneric(ABC):
             return cls._subclass_safe_substitutions
 
         substitutions = {}
-        for base in getattr(cls, "__orig_bases__", []):
+        # A class that subscripts no base has no __orig_bases__ of its own, and the
+        # inherited one would hide every base but the first generic one
+        for base in vars(cls).get("__orig_bases__", cls.__bases__):
             base_origin, resolved_types = cls._resolve_base_origin_and_arguments(
                 base=base
             )
