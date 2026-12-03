@@ -43,7 +43,7 @@ class IsSemanticRelationship(FieldMetadata):
     """
 
     @classmethod
-    def check_that_marked_fields_are_owned(cls, *, clazz: type) -> None:
+    def check_each_marked_field_has_an_owner_class(cls, *, clazz: type) -> None:
         """
         :param clazz: The class whose fields are checked.
         :raises RelationshipFieldWithoutOwner: If a field of ``clazz`` is marked with a

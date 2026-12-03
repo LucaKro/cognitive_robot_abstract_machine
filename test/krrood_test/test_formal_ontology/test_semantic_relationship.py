@@ -19,11 +19,11 @@ from krrood.formal_ontology.semantic_relationship import IsSemanticRelationship
 
 from ..dataset.semantic_relationships import (
     Appendix,
-    Author,
     EditedVolume,
-    IsAuthorshipRelationship,
     IsComponentRelationship,
     IsEditorialComponentRelationship,
+    IsQualityRelationship,
+    Language,
     Memo,
     Report,
     Section,
@@ -62,7 +62,7 @@ def test_related_entities_are_those_of_the_kind_of_relationship_one_by_one():
     report = Report(
         title=title,
         sections=[introduction, method],
-        authors=[Author(full_name="Ada")],
+        language=Language(name="English"),
     )
 
     assert report.related_entities(relationship_type=IsComponentRelationship) == [
@@ -137,22 +137,22 @@ def test_a_field_name_chooses_among_the_fields_that_accept_an_entity():
 
 def test_an_entity_no_field_accepts_is_refused():
     """
-    An author is no component of a report.
+    A language is no component of a report.
     """
     report = Report()
 
     with pytest.raises(NoFieldAcceptsEntity):
-        report.add_component(component=Author(full_name="Ada"))
+        report.add_component(component=Language(name="English"))
 
 
 def test_a_field_name_of_another_kind_of_relationship_is_refused():
     """
-    The authors are not a field of the component relationship.
+    The language is not a field of the component relationship.
     """
     report = Report()
 
     with pytest.raises(UnknownSemanticRelationshipField):
-        report.add_component(component=Title(text="Results"), field_name="authors")
+        report.add_component(component=Title(text="Results"), field_name="language")
 
 
 # %% Owner classes
@@ -160,26 +160,26 @@ def test_a_field_name_of_another_kind_of_relationship_is_refused():
 
 def test_a_class_owns_the_kinds_its_owner_classes_bind_or_default_to():
     """
-    A report inherits the owner classes of components and of authorship without binding
+    A report inherits the owner classes of components and of qualities without binding
     them, so it owns their default kinds; an edited volume binds a narrower kind.
     """
     assert Report.owned_relationship_types() == [
         IsComponentRelationship,
-        IsAuthorshipRelationship,
+        IsQualityRelationship,
     ]
     assert EditedVolume.owned_relationship_types() == [IsEditorialComponentRelationship]
 
 
 def test_a_class_whose_marked_fields_are_all_owned_passes_the_check():
-    IsSemanticRelationship.check_that_marked_fields_are_owned(clazz=Report)
+    IsSemanticRelationship.check_each_marked_field_has_an_owner_class(clazz=Report)
 
 
 def test_a_field_whose_kind_the_class_owns_no_owner_class_of_is_refused():
     """
-    A memo marks its author field without inheriting the owner class of authorship.
+    A memo marks its language field without inheriting the owner class of qualities.
     """
     with pytest.raises(RelationshipFieldWithoutOwner):
-        IsSemanticRelationship.check_that_marked_fields_are_owned(clazz=Memo)
+        IsSemanticRelationship.check_each_marked_field_has_an_owner_class(clazz=Memo)
 
 
 def test_a_field_broader_than_the_kind_its_owner_class_binds_is_refused():
@@ -188,4 +188,6 @@ def test_a_field_broader_than_the_kind_its_owner_class_binds_is_refused():
     of any kind.
     """
     with pytest.raises(RelationshipFieldWithoutOwner):
-        IsSemanticRelationship.check_that_marked_fields_are_owned(clazz=EditedVolume)
+        IsSemanticRelationship.check_each_marked_field_has_an_owner_class(
+            clazz=EditedVolume
+        )
