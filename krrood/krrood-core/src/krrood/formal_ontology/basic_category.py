@@ -13,14 +13,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from krrood.formal_ontology.exceptions import DisjointBasicCategoriesCombined
-from krrood.patterns.mixin import Mixin
 from krrood.utils import recursive_subclasses
 
 # %% Particulars
 
 
 @dataclass(eq=False, kw_only=True)
-class Particular(Mixin):
+class Particular:
     """
     An entity that cannot have instances, the domain of discourse of DOLCE.
 
