@@ -10,6 +10,7 @@ from __future__ import annotations
 
 # %% imports
 import time
+import zlib
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -18,13 +19,19 @@ from scipy.spatial.transform import RigidTransform
 from scipy.stats import chi2
 from typing_extensions import Self
 
-from experiments.articulation_estimation.rbo_dataset import JointKind, JointMotion
+from experiments.articulation_estimation.beliefs import BeliefCondition, FakedBelief
+from experiments.articulation_estimation.rbo_dataset import (
+    JointKind,
+    JointMotion,
+    RBODataset,
+)
 from krrood.patterns.classproperty import classproperty
 from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.priors import PriorWeight
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     ErrorCorrelation,
     EstimatedErrorCorrelation,
@@ -556,6 +563,28 @@ class FullFit:
 
 
 @dataclass(kw_only=True)
+class BeliefFitResult:
+    """
+    How well a fit with a faked belief predicts the handle over the rest of the motion.
+    """
+
+    condition: BeliefCondition
+    """
+    How the belief relates to the joint.
+    """
+
+    covariance_factor: float
+    """
+    The factor of the belief's :class:`PriorWeight`.
+    """
+
+    prediction_errors: PredictionErrors
+    """
+    How well the fit predicts the handle.
+    """
+
+
+@dataclass(kw_only=True)
 class PartialFitResult:
     """
     The fit of the observations up to a share of a joint motion's excursion.
@@ -585,6 +614,18 @@ class PartialFitResult:
     sensor_correlation_coverage: SpreadCoverage
     """
     The same with the correlation time of the motion capture.
+    """
+
+    tracker_noise_prediction_errors: PredictionErrors
+    """
+    How well the fit without a belief, assuming the dataset's
+    :attr:`RBODataset.tracker_noise` instead of the noise the full fit estimates,
+    predicts the handle: the baseline of :attr:`belief_fits`.
+    """
+
+    belief_fits: list[BeliefFitResult] = field(default_factory=list)
+    """
+    The same fit with each faked belief and covariance factor.
     """
 
     seconds: float
@@ -682,6 +723,13 @@ class JointEvaluation:
     The shares of the excursion up to which the observations are fit again.
     """
 
+    covariance_factors: list[float] = field(
+        default_factory=lambda: [1.0, 3.0, 10.0, 30.0]
+    )
+    """
+    The factors of the faked beliefs' weights.
+    """
+
     def evaluate(self) -> JointMotionResult:
         """
         :return: The prediction errors of the full fit and of the partial fits.
@@ -737,6 +785,10 @@ class JointEvaluation:
             noise=self.full_fit.noise,
         )
         seconds = time.perf_counter() - start
+        belief_free_fit = ScrewMotionFit.fit(
+            observations=PoseObservations(parent_T_child_stack=stack[:count]),
+            noise=RBODataset.tracker_noise,
+        )
         coverages = [
             SpreadCoverage.from_fit(
                 fit=fit,
@@ -755,6 +807,15 @@ class JointEvaluation:
             observation_count=count,
             estimated_correlation_coverage=coverages[0],
             sensor_correlation_coverage=coverages[1],
+            tracker_noise_prediction_errors=PredictionErrors.from_screw_axis(
+                screw_axis_entries=belief_free_fit.screw_axis.to_np(),
+                parent_T_child_stack=stack,
+                start=count - 1,
+                handle=handle,
+            ),
+            belief_fits=self.belief_fit_results(
+                belief_free_fit=belief_free_fit, handle=handle
+            ),
             prediction_errors=PredictionErrors.from_screw_axis(
                 screw_axis_entries=fit.screw_axis.to_np(),
                 parent_T_child_stack=stack,
@@ -763,3 +824,48 @@ class JointEvaluation:
             ),
             seconds=seconds,
         )
+
+    def belief_fit_results(
+        self, *, belief_free_fit: ScrewMotionFit, handle: Handle
+    ) -> list[BeliefFitResult]:
+        """
+        :param belief_free_fit: A fit of the first observations without a belief.
+        :return: How well it predicts the handle refined with each faked belief, made
+            from the full fit, at each of :attr:`covariance_factors`.
+        """
+        motion = self.full_fit.motion
+        stack = motion.observations.parent_T_child_stack
+        random_numbers = np.random.default_rng(
+            zlib.crc32(f"{motion.interaction.name}/{motion.joint_index}".encode())
+        )
+        handle_point = (stack[0] @ np.r_[handle.point, 1.0])[:3]
+        results = []
+        for condition in BeliefCondition:
+            belief = FakedBelief.from_screw_axis(
+                condition=condition,
+                kind=motion.joint.kind,
+                screw_axis_entries=self.full_fit.screw_axis_entries,
+                handle_point=handle_point,
+                random_numbers=random_numbers,
+            )
+            for factor in self.covariance_factors:
+                fit = belief_free_fit.refined_with_prior(
+                    prior=belief.prior,
+                    prior_weight=PriorWeight(
+                        error_correlation=EstimatedErrorCorrelation(),
+                        covariance_factor=factor,
+                    ),
+                )
+                results.append(
+                    BeliefFitResult(
+                        condition=condition,
+                        covariance_factor=factor,
+                        prediction_errors=PredictionErrors.from_screw_axis(
+                            screw_axis_entries=fit.screw_axis.to_np(),
+                            parent_T_child_stack=stack,
+                            start=len(belief_free_fit.positions) - 1,
+                            handle=handle,
+                        ),
+                    )
+                )
+        return results
