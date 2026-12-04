@@ -36,6 +36,29 @@ class NonPositiveSettingError(UsageError):
 
 
 @dataclass(kw_only=True)
+class NegativeStandardDeviationError(UsageError):
+    """
+    Raised when a standard deviation of measurement noise is negative.
+    """
+
+    noise_name: str
+    """
+    The name of the noise.
+    """
+
+    value: float
+    """
+    The value it was given.
+    """
+
+    def error_message(self) -> str:
+        return f"The standard deviation {self.noise_name} is negative: {self.value}."
+
+    def suggest_correction(self) -> str:
+        return f"give {self.noise_name} a value of zero or more."
+
+
+@dataclass(kw_only=True)
 class EmptyResistanceLawError(UsageError):
     """
     Raised when a resistance law is given no terms, so it could not explain any torque.

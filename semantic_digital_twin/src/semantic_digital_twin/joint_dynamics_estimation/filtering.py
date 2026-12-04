@@ -16,12 +16,36 @@ from semantic_digital_twin.joint_dynamics_estimation.exceptions import (
 )
 
 
+# %% Impulse responses
+@dataclass(kw_only=True)
+class ImpulseResponses:
+    """
+    How :class:`StateVariableFilter` answers a unit impulse at the first sample, from
+    which follows how it passes white noise.
+    """
+
+    signal: np.ndarray
+    """
+    The response of the filter applied to signals other than the position, one value per
+    sample, shaped (n,).
+    """
+
+    position: np.ndarray
+    """
+    The responses of the filtered position, velocity and acceleration, one row per
+    sample, shaped (n, 3).
+    """
+
+
 # %% Discrete filters
 @dataclass(kw_only=True)
 class SecondOrderDiscreteFilter:
     """
     A discrete filter with two poles, run sample by sample on a scalar or a vector, in
     direct form II transposed.
+
+    Before its first sample, the input counts as having been constant at that sample's
+    value for ever, so a signal that does not start at zero causes no transient.
     """
 
     numerator: np.ndarray
@@ -41,6 +65,13 @@ class SecondOrderDiscreteFilter:
     None before the first sample.
     """
 
+    @property
+    def steady_state_gain(self) -> float:
+        """
+        The output per unit of a constant input.
+        """
+        return float(np.sum(self.numerator) / np.sum(self.denominator))
+
     def step(self, *, value: float | np.ndarray) -> np.ndarray:
         """
         :param value: The next input sample.
@@ -48,7 +79,16 @@ class SecondOrderDiscreteFilter:
         """
         value = np.asarray(value, dtype=float)
         if self._state is None:
-            self._state = np.zeros((2,) + value.shape)
+            steady_output = self.steady_state_gain * value
+            delayed = self.numerator[2] * value - self.denominator[2] * steady_output
+            self._state = np.stack(
+                [
+                    self.numerator[1] * value
+                    - self.denominator[1] * steady_output
+                    + delayed,
+                    delayed,
+                ]
+            )
         output = self.numerator[0] * value + self._state[0]
         self._state[0] = (
             self.numerator[1] * value - self.denominator[1] * output + self._state[1]
@@ -136,3 +176,26 @@ class StateVariableFilter:
         :return: The filtered sample, shaped like ``value``.
         """
         return self._signal_filter.step(value=value)
+
+    def impulse_responses(self, *, sample_count: int) -> ImpulseResponses:
+        """
+        :param sample_count: How many samples of the responses to compute.
+        :return: The responses of new filters with these settings to a unit impulse
+            after the input rested at zero; the filters of this instance keep their
+            state.
+        """
+        responses = StateVariableFilter(
+            bandwidth=self.bandwidth, sampling_period=self.sampling_period
+        )
+        responses.filter_signal(value=0.0)
+        responses.filter_position(position=0.0)
+        impulse = np.zeros(sample_count)
+        impulse[0] = 1.0
+        return ImpulseResponses(
+            signal=np.array(
+                [float(responses.filter_signal(value=value)) for value in impulse]
+            ),
+            position=np.array(
+                [responses.filter_position(position=value) for value in impulse]
+            ),
+        )
