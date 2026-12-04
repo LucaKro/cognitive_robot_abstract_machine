@@ -147,7 +147,7 @@ of the same category combine freely.
 ## Relations
 
 DOLCE's primitive relations hold "as soon as their relata are given" and span every domain
-(D18, §3.3). krrood models three of them as kinds of semantic relationship, each with a
+(D18, §3.3). This page covers three of them as kinds of semantic relationship, each with a
 marker for its fields and an owner class (see {doc}`intro`).
 
 | D18 | Read as | Marker | Owner class |
@@ -156,7 +156,8 @@ marker for its fields and an owner class (see {doc}`intro`).
 | K(x, y, t) | x constitutes y during t | {py:class}`~krrood.formal_ontology.constitution.IsConstitutionRelationship` | {py:class}`~krrood.formal_ontology.constitution.HasConstituents` |
 | PC(x, y, t) | x participates in y during t | {py:class}`~krrood.formal_ontology.participation.IsParticipationRelationship` | {py:class}`~krrood.formal_ontology.participation.HasParticipants` |
 
-DOLCE's other primitives are quality inherence and quale, which come with qualities.
+DOLCE's other primitives, quality inherence and quale, come with qualities; {doc}`qualities`
+covers them, together with specific dependence.
 
 A field holds what is related to its owner *now*. That is DOLCE's time-indexed relation at
 the present time, so the index *t* has no counterpart. For parthood, DOLCE has an
