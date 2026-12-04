@@ -16,6 +16,7 @@ from krrood.formal_ontology.exceptions import (
     UnknownSemanticRelationshipField,
 )
 from krrood.formal_ontology.semantic_relationship import IsSemanticRelationship
+from krrood.utils import recursive_subclasses
 
 from ..dataset.semantic_relationships import (
     Appendix,
@@ -190,4 +191,32 @@ def test_a_field_broader_than_the_kind_its_owner_class_binds_is_refused():
     with pytest.raises(RelationshipFieldWithoutOwner):
         IsSemanticRelationship.check_each_marked_field_has_an_owner_class(
             clazz=EditedVolume
+        )
+
+
+# %% Admitted categories
+
+
+@pytest.mark.parametrize(
+    "relationship_type",
+    recursive_subclasses(IsSemanticRelationship),
+    ids=lambda relationship_type: relationship_type.__qualname__,
+)
+def test_a_narrower_kind_admits_only_relata_its_broader_kind_admits(
+    relationship_type: type[IsSemanticRelationship],
+):
+    """
+    Whatever a narrower kind relates, its broader kind relates too, so a field of the
+    narrower kind can stand wherever one of the broader kind is expected.
+    """
+    [broader_type] = [
+        base
+        for base in relationship_type.__bases__
+        if issubclass(base, IsSemanticRelationship)
+    ]
+    for relata in relationship_type.admitted_relata:
+        assert any(
+            issubclass(relata.owner_category, broader.owner_category)
+            and issubclass(relata.related_category, broader.related_category)
+            for broader in broader_type.admitted_relata
         )

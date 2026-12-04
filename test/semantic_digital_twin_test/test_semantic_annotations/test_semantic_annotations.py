@@ -886,3 +886,20 @@ def test_every_marked_field_of_an_annotation_is_owned(annotation_type):
     IsSemanticRelationship.check_each_marked_field_has_an_owner_class(
         clazz=annotation_type
     )
+
+
+@pytest.mark.parametrize(
+    "annotation_type",
+    recursive_subclasses(SemanticAnnotation),
+    ids=lambda annotation_type: annotation_type.__qualname__,
+)
+def test_every_marked_field_of_an_annotation_relates_admitted_categories(
+    annotation_type,
+):
+    """
+    Every field of an annotation marked with a kind of semantic relationship relates
+    basic categories that kind admits.
+    """
+    IsSemanticRelationship.check_each_marked_field_relates_admitted_categories(
+        clazz=annotation_type
+    )
