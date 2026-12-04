@@ -12,6 +12,7 @@ from typing_extensions import Iterable, Iterator, Self, TYPE_CHECKING
 
 import numpy as np
 
+from krrood.formal_ontology.basic_category import Feature
 from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.classproperty import classproperty
 from krrood.symbolic_math import symbolic_math
@@ -277,9 +278,9 @@ class WashingMachine(HasCaseAsRootBody, HasDoors, HasDrawers):
 
 
 @dataclass(eq=False, kw_only=True)
-class Aperture(HasRootRegion):
+class Aperture(HasRootRegion, Feature):
     """
-    An opening in a physical entity.
+    An opening in a physical entity, a feature of it in the sense of DOLCE.
 
     An example is like a hole in a wall that can be used to enter a room.
     """

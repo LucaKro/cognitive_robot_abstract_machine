@@ -23,6 +23,7 @@ import trimesh.boolean
 from typing_extensions import TYPE_CHECKING
 from typing_extensions import TypeVar, Any, Self, ClassVar
 
+from krrood.formal_ontology.basic_category import PhysicalEndurant
 from krrood.class_diagrams.collection_kind import CollectionKind
 from krrood.adapters.json_serializer import (
     DataclassJSONSerializer,
@@ -799,11 +800,13 @@ A kind of region.
 
 
 @dataclass(eq=False, kw_only=True)
-class SemanticAnnotation(WorldEntityWithSimulatorProperties):
+class SemanticAnnotation(WorldEntityWithSimulatorProperties, PhysicalEndurant):
     """
     Represents a semantic annotation on a set of bodies in the world.
 
     This class can hold references to certain bodies that gain meaning in this context.
+    What an annotation stands for is a physical endurant in the sense of DOLCE, such as a
+    cup, a drawer or a room.
 
     .. warning::
 
