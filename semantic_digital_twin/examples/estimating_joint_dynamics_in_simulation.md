@@ -25,29 +25,27 @@ mismatch, as a real joint would.
 
 ## Results
 
-The first 15 parts of each kind calibrate how far the standard deviations have to be widened so that the
-median error lies at the median of a normal error; the other 15 test it.
+The estimator is told the sensors' noise, from which it computes how its filters correlate the residuals
+(see {doc}`estimating_joint_dynamics`). Nothing is fitted to these results.
 
-| Part | Parts | Median relative error (inertia, damping, dry friction) | 68 % coverage, stated | 68 % coverage, widened | 95 % coverage, widened |
-|---|---|---|---|---|---|
-| door | 15 | 0.3%, 2.8%, 1.8% | 0.47, 0.47, 0.40 | 0.53, 0.73, 0.80 | 0.80, 0.87, 0.93 |
-| latched door | 15 | 0.4%, 4.3%, 3.7% | 0.33, 0.33, 0.27 | 0.53, 0.47, 0.40 | 0.73, 0.87, 0.87 |
-| drawer | 15 | 0.8%, 1.8%, 1.1% | 0.53, 0.40, 0.33 | 0.60, 0.67, 0.67 | 0.93, 0.93, 0.93 |
-| lid | 15 | 13.5%, 16.0%, 12.4% | 0.40, 0.33, 0.40 | 0.67, 0.60, 0.80 | 0.93, 0.93, 1.00 |
+| Part | Parts | Median relative error (inertia, damping, dry friction) | 68 % coverage | 95 % coverage |
+|---|---|---|---|---|
+| door | 30 | 0.4%, 2.2%, 2.2% | 0.60, 0.70, 0.77 | 0.93, 0.97, 0.97 |
+| latched door | 30 | 0.4%, 2.8%, 2.1% | 0.67, 0.67, 0.80 | 0.93, 0.93, 0.97 |
+| drawer | 30 | 0.7%, 1.5%, 0.8% | 0.63, 0.70, 0.63 | 0.97, 0.90, 0.90 |
+| lid | 30 | 5.4%, 6.6%, 4.6% | 0.73, 0.73, 0.77 | 0.93, 0.93, 0.93 |
 
-Widening factors (inertia, damping, dry friction): 1.51, 1.58, 1.75.
+- **Doors and drawers** come out within 0.4–2.8 % at the median.
+- **The stated standard deviations are calibrated**: 60–80 % of the errors lie within one, where 68 % is
+  right, and 90–97 % within 1.96, where 95 % is right, for every kind of part.
+- **Lids** are the hardest: a light lid's inertial torque is small next to gravity and next to the noise,
+  so their errors are larger, and their stated standard deviations grow with them.
 
-- **Doors and drawers** come out within 0.3–4.3 % at the median. The latch adds eight localized forces
-  to the law and costs some accuracy on damping and friction.
-- **The stated standard deviations are too narrow**: they cover 27–53 % of the errors where 68 % would be
-  right. They account for noise, including noise correlated by the filters, but not for the softened
-  friction the law does not describe.
-- **Widening them by 1.5–1.75** brings the 68 % intervals to 40–80 % and the 95 % intervals to 73–100 %,
-  closer but not uniformly calibrated across kinds; the latched door stays overconfident. A single set of
-  factors is a stopgap, not a model of the mismatch.
-- **Lids** are hard: a light lid's inertial torque is small next to gravity and next to the noise, and even
-  without noise the median errors of eight lids were 5.2 %, 7.9 % and 3.6 %, so part of their error is a mismatch still to be
-  understood.
+```{note}
+The softened friction is a small mismatch: without any noise, the median errors are 0.0–1.3 %. The
+stated standard deviations cover noise, so where such a mismatch is not small next to the noise, as in a
+noise-free simulation, they are too narrow and the law would need a term for it.
+```
 
 ## Reproducing
 

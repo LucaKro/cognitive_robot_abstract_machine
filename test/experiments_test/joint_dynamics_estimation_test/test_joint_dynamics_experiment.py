@@ -12,15 +12,17 @@ import pytest
 from experiments.joint_dynamics_estimation.evaluation import (
     ComparedParameter,
     JointDynamicsExperiment,
+    KindSummary,
     PartEstimate,
-    UncertaintyWidening,
 )
 from experiments.joint_dynamics_estimation.runner import summary_table
 from experiments.joint_dynamics_estimation.simulated_joints import (
     CompliantPull,
     PartKind,
-    SensorNoise,
     SimulatedPart,
+)
+from semantic_digital_twin.joint_dynamics_estimation.measurement_noise import (
+    MeasurementNoise,
 )
 
 
@@ -87,6 +89,26 @@ def test_pull_starts_at_its_first_and_ends_at_its_last_waypoint(
     )
 
 
+def test_pull_rests_at_its_first_waypoint_before_it_starts(
+    opening_pull: CompliantPull,
+) -> None:
+    assert opening_pull.planned_position(time=-0.001) == opening_pull.waypoints[0]
+
+
+def test_pull_applies_no_force_to_a_resting_part_at_its_start(
+    door: SimulatedPart, opening_pull: CompliantPull
+) -> None:
+    recording = opening_pull.record(
+        part=door,
+        sampling_period=0.002,
+        noise=MeasurementNoise(
+            generalized_force_standard_deviation=0.0, position_standard_deviation=0.0
+        ),
+        random=np.random.default_rng(0),
+    )
+    assert recording.generalized_forces[0] == pytest.approx(0.0, abs=0.01)
+
+
 def test_estimate_of_a_noise_free_door_is_close_to_the_truth(
     door: SimulatedPart, opening_pull: CompliantPull
 ) -> None:
@@ -98,14 +120,16 @@ def test_estimate_of_a_noise_free_door_is_close_to_the_truth(
         part=door,
         pull=opening_pull,
         sampling_period=0.002,
-        noise=SensorNoise(generalized_force=0.0, position=0.0),
+        noise=MeasurementNoise(
+            generalized_force_standard_deviation=0.0, position_standard_deviation=0.0
+        ),
         random=np.random.default_rng(0),
     )
-    assert estimate.estimated_values == pytest.approx(estimate.true_values, rel=0.1)
+    assert estimate.estimated_values == pytest.approx(estimate.true_values, rel=0.02)
 
 
-# %% Widening
-def test_widening_puts_half_the_errors_within_the_median_normal_error() -> None:
+# %% Coverage
+def test_summary_counts_the_errors_within_one_and_two_standard_deviations() -> None:
     estimates = [
         PartEstimate(
             kind=PartKind.DOOR,
@@ -113,13 +137,12 @@ def test_widening_puts_half_the_errors_within_the_median_normal_error() -> None:
             estimated_values=[1.0 + error, 1.0 - error, 1.0 + 2 * error],
             standard_deviations=[0.01, 0.01, 0.01],
         )
-        for error in [0.01, 0.02, 0.03, 0.04, 0.05]
+        for error in [0.005, 0.015, 0.025, 0.035]
     ]
-    widening = UncertaintyWidening.from_estimates(estimates=estimates)
-    assert widening.coverage(
-        estimates=estimates,
-        interval_half_width=UncertaintyWidening.median_absolute_normal,
-    ) == pytest.approx([0.6] * len(ComparedParameter))
+    summary = KindSummary.from_estimates(kind=PartKind.DOOR, estimates=estimates)
+    assert summary.coverage_68 == pytest.approx([0.25, 0.25, 0.0])
+    assert summary.coverage_95 == pytest.approx([0.5, 0.5, 0.25])
+    assert len(summary.median_relative_errors) == len(ComparedParameter)
 
 
 # %% The experiment

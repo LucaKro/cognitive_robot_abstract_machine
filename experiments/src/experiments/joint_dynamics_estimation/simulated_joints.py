@@ -16,6 +16,9 @@ import numpy as np
 from typing_extensions import Self
 
 from krrood.patterns.classproperty import classproperty
+from semantic_digital_twin.joint_dynamics_estimation.measurement_noise import (
+    MeasurementNoise,
+)
 from semantic_digital_twin.joint_dynamics_estimation.resistance_law import (
     ConstantForceTerm,
     DampingTerm,
@@ -304,24 +307,6 @@ class PartSampler:
 
 # %% Recordings
 @dataclass(kw_only=True)
-class SensorNoise:
-    """
-    The noise on what the robot measures, as standard deviations of independent
-    normal errors.
-    """
-
-    generalized_force: float = 0.3
-    """
-    On the generalized force, in newton metres or newtons.
-    """
-
-    position: float = 1e-4
-    """
-    On the joint position, in radians or metres.
-    """
-
-
-@dataclass(kw_only=True)
 class Recording:
     """
     What the robot measured while pulling a part, and the part's true inertia.
@@ -430,9 +415,12 @@ class CompliantPull:
     def planned_position(self, *, time: float) -> float:
         """
         :param time: Seconds since the pull started.
-        :return: The position the controller pulls towards.
+        :return: The position the controller pulls towards: the first waypoint before
+            the pull starts, the last after it ends.
         """
         boundaries = np.concatenate([[0.0], np.cumsum(self.durations)])
+        if time <= 0.0:
+            return self.waypoints[0]
         if time >= boundaries[-1]:
             return self.waypoints[-1]
         segment = int(np.searchsorted(boundaries, time, side="right") - 1)
@@ -445,7 +433,7 @@ class CompliantPull:
         *,
         part: SimulatedPart,
         sampling_period: float,
-        noise: SensorNoise,
+        noise: MeasurementNoise,
         random: np.random.Generator,
     ) -> Recording:
         """
@@ -485,8 +473,9 @@ class CompliantPull:
         count = len(times)
         return Recording(
             times=np.array(times),
-            positions=np.array(positions) + random.normal(0.0, noise.position, count),
+            positions=np.array(positions)
+            + random.normal(0.0, noise.position_standard_deviation, count),
             generalized_forces=np.array(forces)
-            + random.normal(0.0, noise.generalized_force, count),
+            + random.normal(0.0, noise.generalized_force_standard_deviation, count),
             inertia=inertia,
         )

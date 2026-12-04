@@ -10,19 +10,19 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 import numpy as np
-from scipy.stats import norm
 from typing_extensions import Self
 
 from experiments.joint_dynamics_estimation.simulated_joints import (
     CompliantPull,
     PartKind,
     PartSampler,
-    SensorNoise,
     SimulatedPart,
 )
-from krrood.patterns.classproperty import classproperty
 from semantic_digital_twin.joint_dynamics_estimation.estimator import (
     OnlineResistanceEstimator,
+)
+from semantic_digital_twin.joint_dynamics_estimation.measurement_noise import (
+    MeasurementNoise,
 )
 from semantic_digital_twin.joint_dynamics_estimation.resistance_law import (
     DampingTerm,
@@ -106,7 +106,7 @@ class PartEstimate:
         part: SimulatedPart,
         pull: CompliantPull,
         sampling_period: float,
-        noise: SensorNoise,
+        noise: MeasurementNoise,
         random: np.random.Generator,
     ) -> Self:
         """
@@ -121,7 +121,9 @@ class PartEstimate:
             part=part, sampling_period=sampling_period, noise=noise, random=random
         )
         law = part.create_resistance_law()
-        estimator = OnlineResistanceEstimator(law=law, sampling_period=sampling_period)
+        estimator = OnlineResistanceEstimator(
+            law=law, sampling_period=sampling_period, measurement_noise=noise
+        )
         for time, position, force in zip(
             recording.times, recording.positions, recording.generalized_forces
         ):
@@ -140,67 +142,6 @@ class PartEstimate:
                 float(standard_deviations[index]) for index in indices
             ],
         )
-
-
-# %% Widening the uncertainty
-@dataclass(kw_only=True)
-class UncertaintyWidening:
-    """
-    Factors that widen the stated standard deviations so that a share
-    :attr:`target_probability` of the errors falls within one widened standard
-    deviation, one factor per :class:`ComparedParameter`.
-    """
-
-    factors: list[float]
-    """
-    The factor for each compared parameter, in order.
-    """
-
-    target_probability: float = field(default=0.6827)
-    """
-    The share of errors one standard deviation of a normal distribution covers.
-    """
-
-    @classmethod
-    def from_estimates(cls, *, estimates: list[PartEstimate]) -> Self:
-        """
-        :param estimates: Estimates to calibrate on.
-        :return: The factors that make the median standardized error equal the
-            median of a standard normal one, per parameter.
-        """
-        standardized = np.abs([estimate.standardized_errors for estimate in estimates])
-        return cls(
-            factors=[
-                float(factor)
-                for factor in np.median(standardized, axis=0)
-                / cls.median_absolute_normal
-            ]
-        )
-
-    @classproperty
-    def median_absolute_normal(cls) -> float:
-        """
-        The median of the absolute value of a standard normal variable.
-        """
-        return float(norm.ppf(0.75))
-
-    def coverage(
-        self, *, estimates: list[PartEstimate], interval_half_width: float
-    ) -> list[float]:
-        """
-        :param estimates: The estimates to check.
-        :param interval_half_width: The half-width of the interval in widened standard
-            deviations, such as 1 or 1.96.
-        :return: For each parameter, the share of estimates whose error lies within the
-            interval.
-        """
-        standardized = np.abs([estimate.standardized_errors for estimate in estimates])
-        return [
-            float(share)
-            for share in np.mean(
-                standardized / np.array(self.factors) <= interval_half_width, axis=0
-            )
-        ]
 
 
 # %% The experiment
@@ -235,16 +176,31 @@ class KindSummary:
     The share of errors within 1.96 stated standard deviations, which ought to be 0.95.
     """
 
-    widened_coverage_68: list[float]
-    """
-    As :attr:`coverage_68`, with the standard deviations widened by the factors fitted
-    on the calibration parts of all kinds.
-    """
-
-    widened_coverage_95: list[float]
-    """
-    As :attr:`coverage_95`, widened the same way.
-    """
+    @classmethod
+    def from_estimates(cls, *, kind: PartKind, estimates: list[PartEstimate]) -> Self:
+        """
+        :param kind: The kind of the parts.
+        :param estimates: The estimates of parts of that kind.
+        :return: Their median relative errors and how often the stated standard
+            deviations cover their errors.
+        """
+        standardized = np.abs([estimate.standardized_errors for estimate in estimates])
+        return cls(
+            kind=kind,
+            part_count=len(estimates),
+            median_relative_errors=[
+                float(error)
+                for error in np.median(
+                    [estimate.relative_errors for estimate in estimates], axis=0
+                )
+            ],
+            coverage_68=[
+                float(share) for share in np.mean(standardized <= 1.0, axis=0)
+            ],
+            coverage_95=[
+                float(share) for share in np.mean(standardized <= 1.96, axis=0)
+            ],
+        )
 
 
 @dataclass(kw_only=True)
@@ -253,19 +209,14 @@ class ExperimentResults:
     The outcome of :class:`JointDynamicsExperiment`.
     """
 
-    widening: UncertaintyWidening
-    """
-    The widening fitted on the calibration parts.
-    """
-
     summaries: list[KindSummary]
     """
-    One summary per kind of part, over its test parts.
+    One summary per kind of part.
     """
 
     estimates: list[PartEstimate]
     """
-    Every estimate, calibration and test parts alike.
+    Every estimate.
     """
 
 
@@ -273,8 +224,7 @@ class ExperimentResults:
 class JointDynamicsExperiment:
     """
     Draws :attr:`parts_per_kind` parts of every kind, pulls each open and partly shut,
-    and estimates its resistance. The first half of each kind's parts calibrates an
-    :class:`UncertaintyWidening`, the second half tests it.
+    and estimates its resistance.
     """
 
     parts_per_kind: int = 30
@@ -292,14 +242,18 @@ class JointDynamicsExperiment:
     The time between two measurements, in seconds.
     """
 
-    noise: SensorNoise = field(default_factory=SensorNoise)
+    noise: MeasurementNoise = field(
+        default_factory=lambda: MeasurementNoise(
+            generalized_force_standard_deviation=0.3, position_standard_deviation=1e-4
+        )
+    )
     """
-    The noise on the measurements.
+    The noise of the simulated sensors, which the estimator is told.
     """
 
     def run(self) -> ExperimentResults:
         """
-        :return: The estimates, the fitted widening and a summary per kind.
+        :return: The estimates and a summary per kind.
         """
         random = np.random.default_rng(self.seed)
         sampler = PartSampler(random=random)
@@ -317,38 +271,8 @@ class JointDynamicsExperiment:
                         random=random,
                     )
                 )
-        half = self.parts_per_kind // 2
-        calibration = [
-            estimate
-            for estimates in estimates_per_kind.values()
-            for estimate in estimates[:half]
-        ]
-        widening = UncertaintyWidening.from_estimates(estimates=calibration)
-        stated = UncertaintyWidening(factors=[1.0] * len(ComparedParameter))
         summaries = [
-            KindSummary(
-                kind=kind,
-                part_count=len(estimates[half:]),
-                median_relative_errors=[
-                    float(error)
-                    for error in np.median(
-                        [estimate.relative_errors for estimate in estimates[half:]],
-                        axis=0,
-                    )
-                ],
-                coverage_68=stated.coverage(
-                    estimates=estimates[half:], interval_half_width=1.0
-                ),
-                coverage_95=stated.coverage(
-                    estimates=estimates[half:], interval_half_width=1.96
-                ),
-                widened_coverage_68=widening.coverage(
-                    estimates=estimates[half:], interval_half_width=1.0
-                ),
-                widened_coverage_95=widening.coverage(
-                    estimates=estimates[half:], interval_half_width=1.96
-                ),
-            )
+            KindSummary.from_estimates(kind=kind, estimates=estimates)
             for kind, estimates in estimates_per_kind.items()
         ]
         all_estimates = [
@@ -356,6 +280,4 @@ class JointDynamicsExperiment:
             for estimates in estimates_per_kind.values()
             for estimate in estimates
         ]
-        return ExperimentResults(
-            widening=widening, summaries=summaries, estimates=all_estimates
-        )
+        return ExperimentResults(summaries=summaries, estimates=all_estimates)
