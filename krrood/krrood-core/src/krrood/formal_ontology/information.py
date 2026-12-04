@@ -18,6 +18,7 @@ from krrood.formal_ontology.basic_category import (
     Particular,
     Perdurant,
     Quality,
+    SocialObject,
 )
 from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
@@ -88,6 +89,58 @@ class HasTopics(
         return self.related_entities(
             relationship_type=self.get_type_of_generic_parameter(
                 parameter=TTopicRelationship
+            )
+        )
+
+
+# %% Meaning
+
+
+@dataclass(kw_only=True)
+class IsMeaningRelationship(IsSemanticRelationship):
+    """
+    Marks a field as holding what its owner, an information object, expresses, such as
+    the concept a word expresses in a dictionary.
+    """
+
+    @classproperty
+    def admitted_relata(cls) -> list[RelataCategories]:
+        """
+        :return: An information object and a social object it expresses, such as a
+            concept or a description :cite:p:`gangemi_dul_owl` (*expresses*).
+        """
+        return [
+            RelataCategories(
+                owner_category=InformationObject, related_category=SocialObject
+            )
+        ]
+
+
+TMeaningRelationship = TypeVar(
+    "TMeaningRelationship", bound=IsMeaningRelationship, default=IsMeaningRelationship
+)
+
+
+@dataclass(eq=False, kw_only=True)
+class HasMeanings(
+    HasSemanticRelationships,
+    Generic[TMeaningRelationship],
+    SubClassSafeGeneric,
+    Mixin,
+):
+    """
+    Owner class of the meaning relation: information objects whose meaning fields hold
+    what they express.
+    """
+
+    @property
+    def meanings(self) -> list[Any]:
+        """
+        :return: What this information object expresses, from all of its meaning fields.
+        """
+        return self.related_entities(
+            relationship_type=self.get_type_of_generic_parameter(
+                parameter=TMeaningRelationship
             )
         )
 

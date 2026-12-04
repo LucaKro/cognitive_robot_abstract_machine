@@ -1,6 +1,7 @@
 """
 The basic categories of particulars of DOLCE :cite:p:`masolo2003wonderweb` (§3.2, Figure
-2), for the classes of a domain to inherit.
+2), and the situations DOLCE-Lite-Plus adds to them (Appendix C), for the classes of a
+domain to inherit.
 
 A class says what kind of entity its instances are by inheriting the most specific
 category that fits, such as :class:`AmountOfMatter` for some gold.
@@ -347,4 +348,17 @@ class AbstractRegion(QualityRegion):
     """
     A region of the space of abstract qualities, such as the conventional value of 1
     Euro.
+    """
+
+
+# %% Situations
+
+
+@dataclass(eq=False, kw_only=True)
+class Situation(Particular):
+    """
+    A view on a set of entities that satisfies a description, such as the execution of a
+    plan.
+
+    DOLCE-Lite-Plus adds it as a category disjoint from the others.
     """

@@ -121,8 +121,8 @@ PrintedCopy(text=biography).realized_information, Reading(
 ```
 
 DUL's *expresses* relates an information object to its meaning, which DUL generalizes to a
-social object such as a concept. Concepts belong to DUL's Descriptions and Situations,
-which krrood does not model yet, so krrood leaves *expresses* out for now.
+social object such as a concept. Concepts belong to DUL's Descriptions and Situations, so
+{doc}`descriptions` covers *expresses*.
 
 ## Precedence
 
