@@ -24,6 +24,10 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.priors import (
+    ArticulationPrior,
+    PriorWeight,
+)
 from semantic_digital_twin.articulation_estimation.refinement import (
     LinearizedPoseErrors,
     NormalEquations,
@@ -410,6 +414,61 @@ class ScrewMotionFit:
                     noise=noise,
                     count=ScrewMotionParameters.refined_guess_count,
                 )
+            ),
+        )
+
+    @classmethod
+    def fit_with_prior(
+        cls,
+        *,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        prior: ArticulationPrior,
+        prior_weight: PriorWeight,
+    ) -> Self:
+        """
+        :param prior: The belief about the screw axis.
+        :param prior_weight: How much the prior counts against the observations.
+        :return: The :meth:`fit` without the prior, :meth:`refined_with_prior`.
+        """
+        return cls.fit(observations=observations, noise=noise).refined_with_prior(
+            prior=prior, prior_weight=prior_weight
+        )
+
+    def refined_with_prior(
+        self, *, prior: ArticulationPrior, prior_weight: PriorWeight
+    ) -> Self:
+        """
+        :param prior: The belief about the screw axis.
+        :param prior_weight: How much the prior counts, given this fit's errors.
+        :return: The motion that explains this fit's observations best together with
+            ``prior``, refined from this fit and from the prior's own axis.
+        """
+        refinement = ScrewMotionRefinement(
+            observations=self.observations,
+            noise=self.noise,
+            loss=SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold),
+            prior=prior,
+            prior_weight=prior_weight.weight(
+                standardized_errors=self.standardized_errors.reshape(-1, 6)
+            ),
+        )
+        return self.from_parameters(
+            observations=self.observations,
+            noise=self.noise,
+            parameters=refinement.refine_lowest(
+                starts=[
+                    ScrewMotionParameters(
+                        reference_parent_T_child=self.reference_parent_T_child,
+                        positions=self.positions,
+                        screw_axis_entries=self.screw_axis.to_np(),
+                    ),
+                    ScrewMotionParameters.from_screw_axis(
+                        observations=self.observations,
+                        noise=self.noise,
+                        screw_axis_entries=prior.screw_axis_entries,
+                    ),
+                ]
             ),
         )
 

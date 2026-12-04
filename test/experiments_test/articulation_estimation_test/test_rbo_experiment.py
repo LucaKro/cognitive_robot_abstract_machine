@@ -38,6 +38,7 @@ from experiments.articulation_estimation.evaluation import (
     SpreadCoverage,
     StillStretch,
 )
+from experiments.articulation_estimation.beliefs import BeliefCondition, FakedBelief
 from experiments.articulation_estimation.runner import RBOExperiment
 from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
 from semantic_digital_twin.articulation_estimation.observations import (
@@ -515,6 +516,10 @@ def test_experiment_recovers_a_joint_recorded_three_times(
                 partial_fit.sensor_correlation_coverage,
             ):
                 assert 0.0 <= coverage.inner_share <= coverage.outer_share <= 1.0
+            assert len(partial_fit.belief_fits) == 3 * 4
+            for belief_fit in partial_fit.belief_fits:
+                if belief_fit.condition == BeliefCondition.RIGHT:
+                    assert belief_fit.prediction_errors.median_meters < 0.01
 
 
 # %% Handles and predictions
@@ -642,3 +647,67 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
 
     assert 0.5 < coverage.inner_share < 0.85
     assert coverage.outer_share > 0.85
+
+
+# %% Faked beliefs
+def belief_of(*, joint: SyntheticJoint, condition: BeliefCondition) -> FakedBelief:
+    """
+    :return: The belief of ``condition`` about ``joint``, made from its true screw axis,
+        with its handle at (0.2, 0.3, 0.1) in the parent frame.
+    """
+    return FakedBelief.from_screw_axis(
+        condition=condition,
+        kind=joint.kind,
+        screw_axis_entries=joint.screw_axis_entries,
+        handle_point=np.array([0.2, 0.3, 0.1]),
+        random_numbers=np.random.default_rng(10),
+    )
+
+
+@pytest.mark.parametrize(
+    "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
+)
+def test_a_right_belief_costs_nothing_at_the_true_axis(joint: SyntheticJoint):
+    """
+    A right belief is made from the axis it is about.
+    """
+    belief = belief_of(joint=joint, condition=BeliefCondition.RIGHT)
+    assert belief.prior.is_revolute is (joint.kind == JointKind.REVOLUTE)
+    assert belief.prior.cost(
+        screw_axis_entries=joint.screw_axis_entries,
+        child_point=np.array([0.2, 0.3, 0.1]),
+    ) == pytest.approx(0.0, abs=1e-18)
+
+
+@pytest.mark.parametrize(
+    "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
+)
+def test_a_belief_that_is_off_is_turned_by_its_angle(joint: SyntheticJoint):
+    """
+    A belief that is off points :attr:`FakedBelief.off_angle` away from the true one.
+    """
+    right = belief_of(joint=joint, condition=BeliefCondition.RIGHT).prior.direction
+    off = belief_of(joint=joint, condition=BeliefCondition.OFF).prior.direction
+    assert np.arccos(np.clip(right @ off, -1.0, 1.0)) == pytest.approx(
+        FakedBelief.off_angle, abs=1e-9
+    )
+
+
+@pytest.mark.parametrize(
+    "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
+)
+def test_a_wrong_belief_starts_the_handle_the_same_way(joint: SyntheticJoint):
+    """
+    A belief of the wrong kind moves the handle at first as the true joint does.
+    """
+    handle_point = np.array([0.2, 0.3, 0.1])
+    wrong = belief_of(joint=joint, condition=BeliefCondition.WRONG_KIND).prior
+    assert wrong.is_revolute is (joint.kind == JointKind.PRISMATIC)
+    true_velocity = joint.screw_axis_entries[3:] + np.cross(
+        joint.screw_axis_entries[:3], handle_point
+    )
+    entries = wrong.screw_axis_entries
+    wrong_velocity = entries[3:] + np.cross(entries[:3], handle_point)
+    assert abs(true_velocity @ wrong_velocity) / (
+        np.linalg.norm(true_velocity) * np.linalg.norm(wrong_velocity)
+    ) == pytest.approx(1.0, abs=1e-9)

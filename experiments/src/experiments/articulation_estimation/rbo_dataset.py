@@ -29,7 +29,10 @@ from typing_extensions import Self
 from krrood.patterns.classproperty import classproperty
 from krrood.patterns.path_enumeration import PathEnumeration
 
-from semantic_digital_twin.articulation_estimation.observations import PoseObservations
+from semantic_digital_twin.articulation_estimation.observations import (
+    ObservationNoise,
+    PoseObservations,
+)
 
 
 # %% names
@@ -520,6 +523,16 @@ class RBODataset:
 
     the tripod's is named ``tripod.tar``, though it is compressed too.
     """
+
+    @classproperty
+    def tracker_noise(cls) -> ObservationNoise:
+        """
+        One noise level for all of the dataset's motion capture, as a robot would assume
+        for its sensor: the median of the noise the fits of whole motions estimate.
+        """
+        return ObservationNoise(
+            position_standard_deviation=0.00053, orientation_standard_deviation=0.0067
+        )
 
     @property
     def interactions(self) -> list[Interaction]:
