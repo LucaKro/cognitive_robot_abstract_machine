@@ -48,7 +48,8 @@ from semantic_digital_twin.articulation_estimation.observations import (
     PoseObservations,
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
-    UncertaintyCalibration,
+    EstimatedErrorCorrelation,
+    KnownErrorCorrelation,
 )
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world import World
@@ -389,9 +390,7 @@ radian, with their covariance. `sliding_direction_estimate` does the same for th
 origin slides in:
 
 ```{code-cell} ipython3
-door_line = door_fit.axis_line_estimate(
-    calibration=UncertaintyCalibration.axis_line_on_motion_capture()
-)
+door_line = door_fit.axis_line_estimate(error_correlation=EstimatedErrorCorrelation())
 door_spreads = np.sqrt(np.diag(door_line.covariance_matrix))
 print("direction:", door_line.direction.round(3))
 print("direction spread in degrees:", np.degrees(np.linalg.norm(door_spreads[:3])).round(2))
@@ -404,15 +403,25 @@ The spread of the direction and of the point is across the axis only: along it, 
 vector and the point is the one closest to the child.
 
 The covariance starts from the spread the observations' errors leave, through the derivatives of the
-fit. Two things widen it:
-- **Errors correlated in time.** A tracker's errors drift rather than jump, so consecutive observations
-  carry less than independent ones. The covariance grows by $(1 + \phi) / (1 - \phi)$, with $\phi$ the
-  correlation of each error with the one before.
-- **The calibration.** A real joint is not an exact screw: a hinge has play, and the parts flex. An
-  `UncertaintyCalibration` multiplies the covariance by a factor and adds a spread that does not shrink
-  with more observations. `axis_line_on_motion_capture` and `sliding_direction_on_motion_capture` were
-  measured on [recorded motions](articulation_estimation_rbo.md);
-  `UncertaintyCalibration.uncalibrated()` keeps the covariance as the observations alone give it.
+fit. A tracker's errors drift rather than jump, so consecutive observations carry less than independent
+ones, and the covariance grows by their *correlation time*, how many consecutive observations carry
+about as much as one independent observation. Where it comes from is up to the caller:
+- `EstimatedErrorCorrelation` estimates it from the fit's own errors as $(1 + \phi) / (1 - \phi)$,
+  with $\phi$ the correlation of each error with the one before;
+- `KnownErrorCorrelation` takes the sensor's, measured where nothing moves.
+  `KnownErrorCorrelation.motion_capture_at_100_hz()` is that of the
+  [recorded motions](articulation_estimation_rbo.md).
+
+```{code-cell} ipython3
+door_line_with_known_correlation = door_fit.axis_line_estimate(
+    error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz()
+)
+```
+
+The covariance assumes that the child moves along one screw axis and that only the observations err. A
+real joint is not an exact screw: a hinge has play, and the parts flex. On
+[recorded motions](articulation_estimation_rbo.md#how-sure-the-fit-is) the covariance is therefore
+several times too small, and it is not calibrated for that.
 
 [Estimating connections from recorded motions](articulation_estimation_rbo.md) measures how well the
 fit predicts the motion of real parts recorded by motion capture, and compares it with other

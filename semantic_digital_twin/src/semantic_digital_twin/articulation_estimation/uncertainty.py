@@ -1,12 +1,15 @@
 """
-The uncertainty of a fitted screw motion: the covariance of the twelve numbers all
-observations share, with errors that may be correlated between observations close in
-time, and the uncertainty of the axis it describes.
+The uncertainty of a fitted screw motion: the covariance of the numbers all observations
+share, with errors correlated over time, and of the axis it describes.
+
+It follows from the observations alone and is too small for a real joint, which is not
+an exact screw.
 """
 
 from __future__ import annotations
 
 # %% Imports
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import numpy as np
@@ -53,6 +56,60 @@ class Vector3Stack:
         )
 
 
+# %% How the errors of consecutive observations are correlated
+@dataclass(kw_only=True)
+class ErrorCorrelation(ABC):
+    """
+    How many consecutive observations carry about as much as one independent
+    observation: a property of the sensor, or estimated from a fit's errors.
+    """
+
+    @abstractmethod
+    def correlation_time(self, *, errors: npt.NDArray[np.float64]) -> float:
+        """
+        :param errors: A fit's errors in the order the observations were made, shape
+            (n, 6).
+        :return: The correlation time, at least one, in observations.
+        """
+
+
+@dataclass(kw_only=True)
+class EstimatedErrorCorrelation(ErrorCorrelation):
+    r"""
+    The correlation time :math:`\tau = (1 + \phi) / (1 - \phi)` were each error correlated
+    with the one before by :math:`\phi`, the errors' correlation at lag one. It is too
+    short for errors that stay correlated much longer than from one observation to the
+    next, or that drift slowly.
+    """
+
+    def correlation_time(self, *, errors: npt.NDArray[np.float64]) -> float:
+        return screw_motion_least_squares.correlation_time(errors)
+
+
+@dataclass(kw_only=True)
+class KnownErrorCorrelation(ErrorCorrelation):
+    """
+    The correlation time of the sensor's noise, measured where nothing moves.
+    """
+
+    sensor_correlation_time: float
+    """
+    The correlation time in observations.
+    """
+
+    def correlation_time(self, *, errors: npt.NDArray[np.float64]) -> float:
+        return self.sensor_correlation_time
+
+    @classmethod
+    def motion_capture_at_100_hz(cls) -> Self:
+        """
+        :return: The correlation of the motion capture of the RBO dataset at 100 Hz,
+            measured in the stretches before a part starts to move: a median of 5.3
+            observations for positions and 6.0 for orientations.
+        """
+        return cls(sensor_correlation_time=6.0)
+
+
 # %% The covariance of the shared numbers
 @dataclass(kw_only=True)
 class SharedParameterCovariance:
@@ -60,6 +117,11 @@ class SharedParameterCovariance:
     The covariance of the twist of the pose at position zero and of the screw axis change at
     a fit: :attr:`independent_covariance_matrix`, the M-estimator's sandwich, which does not
     rely on the assumed noise, times the errors' :attr:`correlation_time`.
+    """
+
+    error_correlation: ErrorCorrelation
+    """
+    How the errors of consecutive observations are correlated.
     """
 
     linearized_errors: LinearizedPoseErrors
@@ -119,14 +181,12 @@ class SharedParameterCovariance:
 
     @property
     def correlation_time(self) -> float:
-        r"""
-        :math:`\tau = (1 + \phi) / (1 - \phi)`, how many consecutive observations carry
-        about as much as one independent observation, were each error correlated with
-        the one before by :math:`\phi`: the errors' correlation at lag one, over all six
-        entries. One when they are not positively correlated.
         """
-        return screw_motion_least_squares.correlation_time(
-            self.linearized_errors.errors
+        How many consecutive observations carry about as much as one independent
+        observation, see :attr:`error_correlation`.
+        """
+        return self.error_correlation.correlation_time(
+            errors=self.linearized_errors.errors
         )
 
     @property
@@ -201,104 +261,6 @@ class SharedParameterCovariance:
         return self.covariance_matrix[6:, 6:]
 
 
-# %% The calibration
-@dataclass(kw_only=True)
-class UncertaintyCalibration:
-    """
-    How much more a fit of real recordings errs than :class:`SharedParameterCovariance`
-    predicts: a factor on the covariance, a spread that does not shrink with more
-    observations, such as the play of a hinge, and less correlation between the axis's
-    direction, line and pitch than a short arc of motion suggests.
-    """
-
-    covariance_factor: float
-    """
-    The factor on the predicted covariance.
-    """
-
-    direction_floor: float
-    """
-    The spread in rad of the direction that remains with any number of observations.
-    """
-
-    line_floor: float
-    """
-    The spread in m of the axis line, perpendicular to it, that remains with any number
-    of observations.
-    """
-
-    pitch_floor: float
-    """
-    The spread in m/rad of the pitch that remains with any number of observations.
-    """
-
-    block_correlation_shrinkage: float
-    """
-    The share, from zero to one, by which the covariances between the direction, the
-    line and the pitch shrink, while each one's own covariance stays.
-    """
-
-    @classmethod
-    def uncalibrated(cls) -> Self:
-        """
-        :return: The calibration that keeps the predicted covariance as it is.
-        """
-        return cls(
-            covariance_factor=1.0,
-            direction_floor=0.0,
-            line_floor=0.0,
-            pitch_floor=0.0,
-            block_correlation_shrinkage=0.0,
-        )
-
-    def shrunk_across_blocks(
-        self, *, covariance: npt.NDArray[np.float64], block_sizes: list[int]
-    ) -> npt.NDArray[np.float64]:
-        """
-        :param covariance: A covariance of quantities in consecutive blocks.
-        :param block_sizes: The number of quantities in each block.
-        :return: ``covariance`` with its entries between blocks shrunk by
-            :attr:`block_correlation_shrinkage`, which keeps it positive semidefinite.
-        """
-        block_indices = np.repeat(np.arange(len(block_sizes)), block_sizes)
-        same_block = block_indices[:, None] == block_indices[None, :]
-        return np.where(
-            same_block, covariance, (1 - self.block_correlation_shrinkage) * covariance
-        )
-
-    @classmethod
-    def axis_line_on_motion_capture(cls) -> Self:
-        """
-        :return: The calibration of :class:`AxisLineEstimate` measured on the revolute
-            joints of the RBO dataset, recorded by motion capture at 100 Hz. On objects it
-            was not measured on, 66-74 % of quantities lay within their spread, from fits
-            of a tenth of a motion to fits of all of it.
-        """
-        return cls(
-            covariance_factor=7.7,
-            direction_floor=0.0145,
-            line_floor=0.0013,
-            pitch_floor=0.00023,
-            block_correlation_shrinkage=1.0,
-        )
-
-    @classmethod
-    def sliding_direction_on_motion_capture(cls) -> Self:
-        """
-        :return: The calibration of :class:`SlidingDirectionEstimate` measured on the
-            prismatic joints of the RBO dataset, as for
-            :meth:`axis_line_on_motion_capture`: 60 % within their spread for fits of a
-            tenth of a motion, 71-77 % for longer ones.
-        """
-        return cls(
-            covariance_factor=12.4,
-            direction_floor=0.0063,
-            line_floor=0.0,
-            pitch_floor=0.0,
-            block_correlation_shrinkage=0.0,
-        )
-
-
 # %% The axis
 def perpendicular_projection(
     *, direction: npt.NDArray[np.float64]
@@ -347,7 +309,6 @@ class AxisLineEstimate:
         screw_axis_entries: npt.NDArray[np.float64],
         screw_axis_covariance: npt.NDArray[np.float64],
         reference_point: npt.NDArray[np.float64],
-        calibration: UncertaintyCalibration,
     ) -> Self:
         """
         :param screw_axis_entries: The rotation :math:`\\omega` then the translation
@@ -355,7 +316,6 @@ class AxisLineEstimate:
         :param screw_axis_covariance: Their covariance, shape (6, 6).
         :param reference_point: The point next to which the line's position is stated,
             such as the child's origin.
-        :param calibration: How much more the fit errs than its covariance predicts.
         :return: The axis's line, direction and pitch, propagated to first order.
         """
         rotation, translation = screw_axis_entries[:3], screw_axis_entries[3:]
@@ -388,22 +348,11 @@ class AxisLineEstimate:
         jacobian[6, :3] = (translation - 2 * pitch * rotation) / squared_norm
         jacobian[6, 3:] = rotation / squared_norm
 
-        floor = np.zeros((7, 7))
-        floor[:3, :3] = calibration.direction_floor**2 * projection
-        floor[3:6, 3:6] = calibration.line_floor**2 * projection
-        floor[6, 6] = calibration.pitch_floor**2
         return cls(
             direction=direction,
             point=point,
             pitch=pitch,
-            covariance_matrix=calibration.shrunk_across_blocks(
-                covariance=calibration.covariance_factor
-                * jacobian
-                @ screw_axis_covariance
-                @ jacobian.T,
-                block_sizes=[3, 3, 1],
-            )
-            + floor,
+            covariance_matrix=jacobian @ screw_axis_covariance @ jacobian.T,
         )
 
 
@@ -431,7 +380,6 @@ class SlidingDirectionEstimate:
         screw_axis_entries: npt.NDArray[np.float64],
         screw_axis_covariance: npt.NDArray[np.float64],
         child_point: npt.NDArray[np.float64],
-        calibration: UncertaintyCalibration,
     ) -> Self:
         r"""
         :param screw_axis_entries: The rotation :math:`\omega` then the translation
@@ -439,7 +387,6 @@ class SlidingDirectionEstimate:
         :param screw_axis_covariance: Their covariance, shape (6, 6).
         :param child_point: The point :math:`p` of the child whose motion is meant, such
             as its origin: once the fit turns at all, each point moves differently.
-        :param calibration: How much more the fit errs than its covariance predicts.
         :return: The sliding direction, propagated to first order.
         """
         velocity = screw_axis_entries[3:] + np.cross(
@@ -457,9 +404,5 @@ class SlidingDirectionEstimate:
         )
         return cls(
             direction=direction,
-            covariance_matrix=calibration.covariance_factor
-            * jacobian
-            @ screw_axis_covariance
-            @ jacobian.T
-            + calibration.direction_floor**2 * projection,
+            covariance_matrix=jacobian @ screw_axis_covariance @ jacobian.T,
         )

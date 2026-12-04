@@ -101,6 +101,32 @@ the median for the fit of the whole motion:
 A fit of a whole motion took a median of 0.36 s and at most 21.4 s, for a motion of 5,631 observations, with six fits
 running at once on a 12-core machine.
 
+## How sure the fit is
+
+The [uncertainty of a fit](articulation_estimation.md#how-sure-the-fit-is) is the covariance of its
+screw axis. The experiment carries it to the handle that each partial fit predicts over the rest of the
+motion, and adds the tracker noise of the pose the prediction starts from and of each recorded pose,
+with the noise the full fit estimates. For a calibrated spread, the recorded handle lies within the
+region it predicts 68 % of the time, and within the region of about two standard deviations 95 % of the
+time. The share of later observations in which it does, averaged over the motions, the second region in
+brackets:
+
+| Share of the excursion | Revolute, correlation from the errors | Revolute, correlation of the tracker | Prismatic, from the errors | Prismatic, of the tracker |
+| --- | --- | --- | --- | --- |
+| 10 % | 18 % [33 %] | 16 % [30 %] | 9 % [14 %] | 11 % [17 %] |
+| 25 % | 26 % [44 %] | 22 % [37 %] | 13 % [25 %] | 15 % [25 %] |
+| 50 % | 31 % [50 %] | 27 % [45 %] | 20 % [35 %] | 19 % [35 %] |
+
+The spread is several times too small for both kinds, whichever correlation it assumes: it holds only
+what the tracker's noise explains, while a real joint is not an exact screw. It is not calibrated for
+that here.
+
+The tracker's own noise is measured where a part stands still for at least 100 observations before it
+moves, in 215 revolute and 96 prismatic motions: a spread of 0.33 mm and 3.5 mrad around a slow drift,
+correlated over a median of 5.3 observations for positions and 6.0 for orientations, which
+`KnownErrorCorrelation.motion_capture_at_100_hz()` takes. For revolute joints, that spread is about half
+of the noise the full fit estimates from its errors, the rest being the motion's departure from a screw.
+
 ## Running it
 
 The experiment lives in the `experiments` package, in `experiments.articulation_estimation`. It
@@ -113,8 +139,9 @@ python -m experiments.articulation_estimation.runner \
 ```
 
 `--objects microwave cabinet` limits it to some objects. The results hold, for every joint motion,
-how well the fit of the whole motion predicts its handle, the noise estimated for it, and the fits of the observations up to
-10 %, 25 % and 50 % of its excursion.
+how well the fit of the whole motion predicts its handle, the noise estimated for it, the tracker's
+noise where the part stood still, and the fits of the observations up to
+10 %, 25 % and 50 % of its excursion with how often their spread holds the recorded handle.
 
 ## Other estimators measured
 

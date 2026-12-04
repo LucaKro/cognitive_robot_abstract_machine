@@ -29,9 +29,10 @@ from semantic_digital_twin.articulation_estimation.refinement import (
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     AxisLineEstimate,
+    EstimatedErrorCorrelation,
+    KnownErrorCorrelation,
     SharedParameterCovariance,
     SlidingDirectionEstimate,
-    UncertaintyCalibration,
 )
 
 
@@ -120,7 +121,9 @@ def test_unobservable_directions_change_no_prediction(tracker_noise: Observation
     cancels every error's change.
     """
     fit = fitted_door(noise=tracker_noise, seed=1)
-    covariance = fit.shared_parameter_covariance
+    covariance = fit.shared_parameter_covariance(
+        error_correlation=EstimatedErrorCorrelation()
+    )
     linearized = covariance.linearized_errors
     for direction in covariance.unobservable_directions.T:
         shared_change = np.einsum("kic,c->ki", linearized.shared_jacobians, direction)
@@ -139,7 +142,9 @@ def test_pseudo_inverse_inverts_where_the_equations_are_regular(
     """
     :math:`H H^{+} H = H`, and :math:`H^{+}` is zero along the unobservable directions.
     """
-    covariance = fitted_door(noise=tracker_noise, seed=2).shared_parameter_covariance
+    covariance = fitted_door(noise=tracker_noise, seed=2).shared_parameter_covariance(
+        error_correlation=EstimatedErrorCorrelation()
+    )
     hessian = covariance.linearized_errors.normal_equations.reduced_hessian
     inverse = covariance.reduced_hessian_pseudo_inverse
     assert_allclose(
@@ -164,13 +169,12 @@ def test_covariance_matches_the_spread_of_fits_with_independent_errors(
         screw_axis_entries=door_screw_axis,
         screw_axis_covariance=np.zeros((6, 6)),
         reference_point=door_reference_pose.translation,
-        calibration=UncertaintyCalibration.uncalibrated(),
     )
     normalized_errors = []
     for seed in range(50):
         estimate = fitted_door(
             noise=tracker_noise, seed=seed, count=30
-        ).axis_line_estimate(calibration=UncertaintyCalibration.uncalibrated())
+        ).axis_line_estimate(error_correlation=EstimatedErrorCorrelation())
         error = line_vector(estimate=estimate) - line_vector(estimate=true_line)
         normalized_errors.append(
             error @ np.linalg.pinv(estimate.covariance_matrix, hermitian=True) @ error
@@ -184,7 +188,7 @@ def test_too_few_observations_for_an_uncertainty_raise(tracker_noise: Observatio
     """
     covariance = fitted_door(
         noise=tracker_noise, seed=5, count=10
-    ).shared_parameter_covariance
+    ).shared_parameter_covariance(error_correlation=EstimatedErrorCorrelation())
     with pytest.raises(TooFewObservationsForUncertaintyError):
         _ = covariance.covariance_matrix
 
@@ -215,9 +219,26 @@ def test_correlation_time_of_autoregressive_errors(correlation: float):
         ),
         loss=SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold),
         screw_axis_entries=door_screw_axis,
+        error_correlation=EstimatedErrorCorrelation(),
     )
     assert covariance.correlation_time == pytest.approx(
         (1 + correlation) / (1 - correlation), rel=0.1
+    )
+
+
+def test_known_correlation_scales_the_independent_covariance(
+    tracker_noise: ObservationNoise,
+):
+    """
+    A sensor's known correlation time replaces the estimated one, whatever the errors.
+    """
+    fit = fitted_door(noise=tracker_noise, seed=6)
+    covariance = fit.shared_parameter_covariance(
+        error_correlation=KnownErrorCorrelation(sensor_correlation_time=6.0)
+    )
+    assert covariance.correlation_time == 6.0
+    assert_allclose(
+        covariance.covariance_matrix, 6.0 * covariance.independent_covariance_matrix
     )
 
 
@@ -234,7 +255,7 @@ def test_correlated_errors_widen_the_covariance(tracker_noise: ObservationNoise)
             ),
         ),
         noise=tracker_noise,
-    ).shared_parameter_covariance
+    ).shared_parameter_covariance(error_correlation=EstimatedErrorCorrelation())
     assert covariance.correlation_time > 5
     assert_allclose(
         covariance.covariance_matrix,
@@ -289,7 +310,6 @@ def test_axis_line_covariance_propagates_by_its_derivative():
                 screw_axis_entries=entries,
                 screw_axis_covariance=np.eye(6),
                 reference_point=reference_point,
-                calibration=UncertaintyCalibration.uncalibrated(),
             )
         )
 
@@ -300,7 +320,6 @@ def test_axis_line_covariance_propagates_by_its_derivative():
         screw_axis_entries=screw_axis_entries_off_the_origin,
         screw_axis_covariance=np.eye(6),
         reference_point=reference_point,
-        calibration=UncertaintyCalibration.uncalibrated(),
     )
     assert_allclose(estimate.covariance_matrix, jacobian @ jacobian.T, atol=1e-8)
 
@@ -318,7 +337,6 @@ def test_sliding_direction_covariance_propagates_by_its_derivative():
             screw_axis_entries=entries,
             screw_axis_covariance=np.eye(6),
             child_point=reference_point,
-            calibration=UncertaintyCalibration.uncalibrated(),
         ).direction
 
     jacobian = central_difference_jacobian(
@@ -328,61 +346,5 @@ def test_sliding_direction_covariance_propagates_by_its_derivative():
         screw_axis_entries=screw_axis_entries_off_the_origin,
         screw_axis_covariance=np.eye(6),
         child_point=reference_point,
-        calibration=UncertaintyCalibration.uncalibrated(),
     )
     assert_allclose(estimate.covariance_matrix, jacobian @ jacobian.T, atol=1e-8)
-
-
-def test_calibration_floors_spread_only_perpendicular_to_the_axis():
-    """
-    The floors add their spread across the axis's direction and to the pitch, and none
-    along the direction.
-    """
-    calibration = UncertaintyCalibration(
-        covariance_factor=1.0,
-        direction_floor=0.01,
-        line_floor=0.002,
-        pitch_floor=0.003,
-        block_correlation_shrinkage=0.0,
-    )
-    estimate = AxisLineEstimate.from_screw_axis(
-        screw_axis_entries=screw_axis_entries_off_the_origin,
-        screw_axis_covariance=np.zeros((6, 6)),
-        reference_point=reference_point,
-        calibration=calibration,
-    )
-    direction = estimate.direction
-    across = np.cross(direction, [1.0, 0.0, 0.0])
-    across /= np.linalg.norm(across)
-    covariance = estimate.covariance_matrix
-    assert direction @ covariance[:3, :3] @ direction == pytest.approx(0.0, abs=1e-15)
-    assert direction @ covariance[3:6, 3:6] @ direction == pytest.approx(0.0, abs=1e-15)
-    assert across @ covariance[:3, :3] @ across == pytest.approx(0.01**2)
-    assert across @ covariance[3:6, 3:6] @ across == pytest.approx(0.002**2)
-    assert covariance[6, 6] == pytest.approx(0.003**2)
-
-
-def test_shrinkage_weakens_only_the_covariances_between_blocks():
-    """
-    Shrinking keeps the covariance of the direction, the line and the pitch each with
-    itself, scales those between them, and leaves the covariance positive semidefinite.
-    """
-    generator = np.random.default_rng(7)
-    factor = generator.normal(size=(7, 7))
-    covariance = factor @ factor.T
-    calibration = UncertaintyCalibration(
-        covariance_factor=1.0,
-        direction_floor=0.0,
-        line_floor=0.0,
-        pitch_floor=0.0,
-        block_correlation_shrinkage=0.75,
-    )
-
-    shrunk = calibration.shrunk_across_blocks(
-        covariance=covariance, block_sizes=[3, 3, 1]
-    )
-
-    assert_allclose(shrunk[:3, :3], covariance[:3, :3])
-    assert_allclose(shrunk[3:6, 3:6], covariance[3:6, 3:6])
-    assert_allclose(shrunk[:3, 3:], 0.25 * covariance[:3, 3:])
-    assert np.min(np.linalg.eigvalsh(shrunk)) > -1e-12

@@ -35,9 +35,18 @@ from experiments.articulation_estimation.evaluation import (
     FullFit,
     Handle,
     PredictionErrors,
+    SpreadCoverage,
+    StillStretch,
 )
 from experiments.articulation_estimation.runner import RBOExperiment
-from semantic_digital_twin.articulation_estimation.observations import ObservationNoise
+from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
+from semantic_digital_twin.articulation_estimation.observations import (
+    ObservationNoise,
+    PoseObservations,
+)
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    EstimatedErrorCorrelation,
+)
 
 
 # %% A synthetic dataset
@@ -501,6 +510,11 @@ def test_experiment_recovers_a_joint_recorded_three_times(
         assert len(result.partial_fits) == 3
         for partial_fit in result.partial_fits:
             assert partial_fit.prediction_errors.median_meters < 0.01
+            for coverage in (
+                partial_fit.estimated_correlation_coverage,
+                partial_fit.sensor_correlation_coverage,
+            ):
+                assert 0.0 <= coverage.inner_share <= coverage.outer_share <= 1.0
 
 
 # %% Handles and predictions
@@ -568,3 +582,63 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
     )
 
     assert 0.0 < errors.median_meters < errors.largest_meters
+
+
+# %% How sure a fit is
+@pytest.mark.parametrize("correlation", [0.0, 0.8])
+def test_still_stretch_correlation_time_of_autoregressive_noise(correlation: float):
+    r"""
+    Noise each correlated with the one before by :math:`\phi` stays correlated over
+    :math:`(1 + \phi) / (1 - \phi)` observations.
+    """
+    random_numbers = np.random.default_rng(8)
+    noise = np.zeros((20_000, 3))
+    for index in range(1, len(noise)):
+        noise[index] = correlation * noise[index - 1] + random_numbers.normal(size=3)
+
+    assert StillStretch.correlation_time(values=noise) == pytest.approx(
+        (1 + correlation) / (1 - correlation), rel=0.15
+    )
+
+
+def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
+    """
+    For a door that turns exactly about its axis, recorded with independent noise, the
+    spread of a fit of the first half of the motion holds the recorded handle about as
+    often as it should.
+    """
+    joint = SyntheticJoint(
+        kind=JointKind.REVOLUTE,
+        screw_axis_entries=np.array([0.0, 0.0, 1.0, 0.0, -0.3, 0.0]),
+        positions=np.linspace(0.0, 1.2, 600),
+    )
+    noise = ObservationNoise(
+        position_standard_deviation=0.001, orientation_standard_deviation=0.005
+    )
+    random_numbers = np.random.default_rng(9)
+    stack = joint.parent_T_child_stack
+    stack[:, :3, 3] += random_numbers.normal(
+        scale=noise.position_standard_deviation, size=(len(stack), 3)
+    )
+    stack[:, :3, :3] = (
+        Rotation.from_matrix(stack[:, :3, :3])
+        * Rotation.from_rotvec(
+            random_numbers.normal(
+                scale=noise.orientation_standard_deviation, size=(len(stack), 3)
+            )
+        )
+    ).as_matrix()
+    fit = ScrewMotionFit.fit(
+        observations=PoseObservations(parent_T_child_stack=stack[:300]), noise=noise
+    )
+
+    coverage = SpreadCoverage.from_fit(
+        fit=fit,
+        error_correlation=EstimatedErrorCorrelation(),
+        parent_T_child_stack=stack,
+        handle=Handle(point=np.array([0.0, 0.3, 0.0])),
+        tracker_noise=noise,
+    )
+
+    assert 0.5 < coverage.inner_share < 0.85
+    assert coverage.outer_share > 0.85

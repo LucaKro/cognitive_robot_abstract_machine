@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 from scipy.spatial.transform import RigidTransform
+from scipy.stats import chi2
 from typing_extensions import Self
 
 from experiments.articulation_estimation.rbo_dataset import JointKind, JointMotion
@@ -23,6 +24,11 @@ from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
+)
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    ErrorCorrelation,
+    EstimatedErrorCorrelation,
+    KnownErrorCorrelation,
 )
 
 
@@ -120,17 +126,10 @@ class PredictionErrors:
             later pose: the projection of the displacement's logarithm onto :math:`S`.
         """
         later = parent_T_child_stack[start:]
-        displacements = later @ np.linalg.inv(later[0])
-        positions = (
-            RigidTransform.from_matrix(displacements).as_exp_coords()
-            @ screw_axis_entries
-            / (screw_axis_entries @ screw_axis_entries)
-        )
-        predicted = (
-            RigidTransform.from_exp_coords(
-                np.outer(positions, screw_axis_entries)
-            ).as_matrix()
-            @ later[0]
+        predicted = cls.predicted_poses(
+            screw_axis_entries=screw_axis_entries,
+            parent_T_child_stack=parent_T_child_stack,
+            start=start,
         )
         point = np.r_[handle.point, 1.0]
         distances = np.linalg.norm(
@@ -140,6 +139,305 @@ class PredictionErrors:
             median_meters=float(np.median(distances)),
             largest_meters=float(np.max(distances)),
         )
+
+    @classmethod
+    def predicted_poses(
+        cls,
+        *,
+        screw_axis_entries: npt.NDArray[np.float64],
+        parent_T_child_stack: npt.NDArray[np.float64],
+        start: int,
+    ) -> npt.NDArray[np.float64]:
+        """
+        :return: The child's pose at ``start`` moved along ``screw_axis_entries`` to the
+            position that comes closest to each pose from ``start`` on, shape (n, 4, 4).
+        """
+        later = parent_T_child_stack[start:]
+        displacements = later @ np.linalg.inv(later[0])
+        positions = (
+            RigidTransform.from_matrix(displacements).as_exp_coords()
+            @ screw_axis_entries
+            / (screw_axis_entries @ screw_axis_entries)
+        )
+        return (
+            RigidTransform.from_exp_coords(
+                np.outer(positions, screw_axis_entries)
+            ).as_matrix()
+            @ later[0]
+        )
+
+
+# %% how sure a fit is
+
+
+def skew_symmetric_matrices(
+    vectors: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    r"""
+    :param vectors: Vectors :math:`a`, shape (n, 3).
+    :return: The matrices :math:`a^\wedge` with :math:`a^\wedge x = a \times x`, shape
+        (n, 3, 3).
+    """
+    x, y, z = vectors.T
+    zero = np.zeros_like(x)
+    return np.stack(
+        [
+            np.stack([zero, -z, y], axis=-1),
+            np.stack([z, zero, -x], axis=-1),
+            np.stack([-y, x, zero], axis=-1),
+        ],
+        axis=-2,
+    )
+
+
+@dataclass(kw_only=True)
+class SpreadCoverage:
+    """
+    How often the recorded handle lies within the region around the predicted one that
+    the fit's covariance and the tracker noise of the start pose and of the recorded pose
+    predict: 68 % and 95 % of the time for a calibrated spread.
+    """
+
+    inner_share: float
+    """
+    The share of the later observations within the :attr:`inner_probability` region.
+    """
+
+    outer_share: float
+    """
+    The share within the :attr:`outer_probability` region.
+    """
+
+    @classproperty
+    def inner_probability(cls) -> float:
+        """
+        The probability of one standard deviation of a normal error.
+        """
+        return 0.68
+
+    @classproperty
+    def outer_probability(cls) -> float:
+        """
+        The probability of about two standard deviations.
+        """
+        return 0.95
+
+    @classproperty
+    def sampling_step(cls) -> int:
+        """
+        Every how many later observations the handle is compared.
+        """
+        return 10
+
+    @classproperty
+    def difference_step(cls) -> float:
+        """
+        The step of the screw axis entries by which the prediction is differentiated.
+        """
+        return 1e-6
+
+    @classmethod
+    def from_fit(
+        cls,
+        *,
+        fit: ScrewMotionFit,
+        error_correlation: ErrorCorrelation,
+        parent_T_child_stack: npt.NDArray[np.float64],
+        handle: Handle,
+        tracker_noise: ObservationNoise,
+    ) -> Self:
+        """
+        :param fit: A fit of the first observations of ``parent_T_child_stack``.
+        :param tracker_noise: The noise of each recorded pose.
+        :return: The coverage of the handles predicted from the fit's last observation on.
+        """
+        start = len(fit.observations.parent_T_child_stack) - 1
+        entries = fit.screw_axis.to_np()
+        point = np.r_[handle.point, 1.0]
+
+        def sampled_poses(
+            screw_axis_entries: npt.NDArray[np.float64],
+        ) -> npt.NDArray[np.float64]:
+            """
+            :return: Every :attr:`sampling_step`-th pose predicted from ``start`` on.
+            """
+            return PredictionErrors.predicted_poses(
+                screw_axis_entries=screw_axis_entries,
+                parent_T_child_stack=parent_T_child_stack,
+                start=start,
+            )[:: cls.sampling_step]
+
+        poses = sampled_poses(entries)
+        points = (poses @ point)[:, :3]
+        recorded_poses = parent_T_child_stack[start:][:: cls.sampling_step]
+        errors = points - (recorded_poses @ point)[:, :3]
+        jacobian = np.stack(
+            [
+                (
+                    (sampled_poses(entries + cls.difference_step * unit) @ point)[:, :3]
+                    - points
+                )
+                / cls.difference_step
+                for unit in np.eye(6)
+            ],
+            axis=-1,
+        )
+        axis_covariance = fit.shared_parameter_covariance(
+            error_correlation=error_correlation
+        ).screw_axis_covariance_matrix
+        covariance = jacobian @ axis_covariance @ np.swapaxes(
+            jacobian, 1, 2
+        ) + cls.tracker_covariance(
+            poses=poses,
+            start_pose=recorded_poses[0],
+            handle=handle,
+            noise=tracker_noise,
+        )
+        squared_distances = np.einsum(
+            "ni,nij,nj->n", errors, np.linalg.pinv(covariance, hermitian=True), errors
+        )
+        return cls(
+            inner_share=float(
+                np.mean(squared_distances <= chi2.ppf(cls.inner_probability, 3))
+            ),
+            outer_share=float(
+                np.mean(squared_distances <= chi2.ppf(cls.outer_probability, 3))
+            ),
+        )
+
+    @classmethod
+    def tracker_covariance(
+        cls,
+        *,
+        poses: npt.NDArray[np.float64],
+        start_pose: npt.NDArray[np.float64],
+        handle: Handle,
+        noise: ObservationNoise,
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param poses: The predicted poses of the child, shape (n, 4, 4).
+        :param start_pose: The recorded pose they start from.
+        :return: The covariance of the handle's error, shape (n, 3, 3), from the noise of
+            the start pose carried along to each prediction and of each recorded pose.
+        """
+
+        def at(rotations: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+            """
+            :return: The covariance of the handle of a pose with ``rotations``.
+            """
+            lever = skew_symmetric_matrices(rotations @ handle.point)
+            return noise.position_standard_deviation**2 * np.eye(
+                3
+            ) + noise.orientation_standard_deviation**2 * lever @ np.swapaxes(
+                lever, 1, 2
+            )
+
+        turned = poses[:, :3, :3] @ start_pose[:3, :3].T
+        return turned @ at(start_pose[None, :3, :3]) @ np.swapaxes(turned, 1, 2) + at(
+            poses[:, :3, :3]
+        )
+
+
+@dataclass(kw_only=True)
+class StillStretch:
+    """
+    The tracker's noise where the child has not yet started to move: its spread around a
+    slow drift and how many consecutive observations it stays correlated over.
+    """
+
+    observation_count: int
+    """
+    How many observations the stretch has.
+    """
+
+    position_standard_deviation: float
+    """
+    The spread of the child's position, in meters.
+    """
+
+    orientation_standard_deviation: float
+    """
+    The spread of the child's orientation, in radians.
+    """
+
+    position_correlation_time: float
+    """
+    The correlation time of the positions, in observations.
+    """
+
+    orientation_correlation_time: float
+    """
+    The correlation time of the orientations, in observations.
+    """
+
+    @classproperty
+    def smallest_observation_count(cls) -> int:
+        """
+        The fewest observations from which a stretch is measured.
+        """
+        return 100
+
+    @classproperty
+    def largest_motion(cls) -> dict[JointKind, float]:
+        """
+        How far the joint may have moved, in radians or meters, within the stretch.
+        """
+        return {JointKind.REVOLUTE: float(np.radians(0.5)), JointKind.PRISMATIC: 0.002}
+
+    @classproperty
+    def correlation_end(cls) -> float:
+        """
+        The correlation below which the autocorrelation is no longer summed.
+        """
+        return 0.05
+
+    @classmethod
+    def from_fit(cls, *, full_fit: FullFit) -> Self | None:
+        """
+        :return: The stretch before the joint moved :attr:`largest_motion`, or nothing if
+            it is shorter than :attr:`smallest_observation_count`.
+        """
+        motion = full_fit.motion
+        count = int(
+            np.argmax(full_fit.excursion > cls.largest_motion[motion.joint.kind])
+        )
+        if count < cls.smallest_observation_count:
+            return None
+        stack = motion.observations.parent_T_child_stack[:count]
+        rotations = RigidTransform.from_matrix(
+            np.linalg.inv(stack[0]) @ stack
+        ).as_exp_coords()[:, :3]
+        drift = np.vander(np.arange(count), 3)
+        positions, rotations = (
+            values - drift @ np.linalg.lstsq(drift, values, rcond=None)[0]
+            for values in (stack[:, :3, 3], rotations)
+        )
+        return cls(
+            observation_count=count,
+            position_standard_deviation=float(np.sqrt(np.mean(positions**2))),
+            orientation_standard_deviation=float(np.sqrt(np.mean(rotations**2))),
+            position_correlation_time=cls.correlation_time(values=positions),
+            orientation_correlation_time=cls.correlation_time(values=rotations),
+        )
+
+    @classmethod
+    def correlation_time(cls, *, values: npt.NDArray[np.float64]) -> float:
+        """
+        :param values: Deviations in the order they were observed, shape (n, 3).
+        :return: One plus twice the summed autocorrelation, up to the lag at which it
+            falls below :attr:`correlation_end`.
+        """
+        centered = values - values.mean(axis=0)
+        total = np.sum(centered**2)
+        correlations = np.array(
+            [
+                np.sum(centered[lag:] * centered[:-lag]) / total
+                for lag in range(1, len(values) // 2)
+            ]
+        )
+        below = correlations < cls.correlation_end
+        end = int(np.argmax(below)) if np.any(below) else len(correlations)
+        return float(1 + 2 * np.sum(correlations[:end]))
 
 
 # %% fits of whole interactions
@@ -278,6 +576,17 @@ class PartialFitResult:
     How well it predicts the handle over the rest of the motion.
     """
 
+    estimated_correlation_coverage: SpreadCoverage
+    """
+    How often its spread holds the recorded handle, with the correlation time estimated
+    from its errors.
+    """
+
+    sensor_correlation_coverage: SpreadCoverage
+    """
+    The same with the correlation time of the motion capture.
+    """
+
     seconds: float
     """
     The time the fit took.
@@ -346,6 +655,11 @@ class JointMotionResult:
     motion a screw cannot explain, such as the play of a hinge.
     """
 
+    still_stretch: StillStretch | None
+    """
+    The tracker's noise before the joint started to move, if it stood still long enough.
+    """
+
     partial_fits: list[PartialFitResult] = field(default_factory=list)
     """
     The fits of the observations up to shares of the excursion.
@@ -388,6 +702,7 @@ class JointEvaluation:
             position_standard_deviation=self.full_fit.noise.position_standard_deviation,
             orientation_standard_deviation=self.full_fit.noise.orientation_standard_deviation,
             full_fit_seconds=self.full_fit.seconds,
+            still_stretch=StillStretch.from_fit(full_fit=self.full_fit),
             full_fit_prediction_errors=PredictionErrors.from_screw_axis(
                 screw_axis_entries=self.full_fit.screw_axis_entries,
                 parent_T_child_stack=motion.observations.parent_T_child_stack,
@@ -411,7 +726,8 @@ class JointEvaluation:
     ) -> PartialFitResult:
         """
         :return: How well the fit of the first ``observation_count`` observations, with
-            the noise the full fit estimated, predicts the handle from its last one on.
+            the noise the full fit estimated, predicts the handle from its last one on,
+            and how often its spread holds the recorded handle.
         """
         stack = self.full_fit.motion.observations.parent_T_child_stack
         count = max(observation_count, PoseObservations.required_observation_count)
@@ -421,9 +737,24 @@ class JointEvaluation:
             noise=self.full_fit.noise,
         )
         seconds = time.perf_counter() - start
+        coverages = [
+            SpreadCoverage.from_fit(
+                fit=fit,
+                error_correlation=error_correlation,
+                parent_T_child_stack=stack,
+                handle=handle,
+                tracker_noise=self.full_fit.noise,
+            )
+            for error_correlation in (
+                EstimatedErrorCorrelation(),
+                KnownErrorCorrelation.motion_capture_at_100_hz(),
+            )
+        ]
         return PartialFitResult(
             excursion_fraction=fraction,
             observation_count=count,
+            estimated_correlation_coverage=coverages[0],
+            sensor_correlation_coverage=coverages[1],
             prediction_errors=PredictionErrors.from_screw_axis(
                 screw_axis_entries=fit.screw_axis.to_np(),
                 parent_T_child_stack=stack,
