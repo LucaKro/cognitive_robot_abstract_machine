@@ -1,5 +1,4 @@
 """
-Qualities of semantic annotations: their field metadata, the quality classes, the
-concept class of annotations that have qualities, its mixins and the exceptions of
-ripeness.
+Qualities of semantic annotations: the quality classes, the concept class of annotations
+that have physical qualities, its mixins and the exceptions of the quality classes.
 """

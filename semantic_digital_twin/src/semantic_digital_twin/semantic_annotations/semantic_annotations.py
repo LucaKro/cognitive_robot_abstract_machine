@@ -82,9 +82,7 @@ from semantic_digital_twin.semantic_annotations.qualities.quality import (
     Quality,
     PhysicalThickness,
 )
-from semantic_digital_twin.semantic_annotations.qualities.relationship_marker import (
-    IsQualityRelationship,
-)
+from krrood.formal_ontology.quality import IsQualityRelationship
 from semantic_digital_twin.semantic_annotations.qualities.mixins import (
     HasRipeness,
     HasPhysicalThickness,

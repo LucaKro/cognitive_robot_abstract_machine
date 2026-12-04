@@ -10,9 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from krrood.patterns.mixin import Mixin
-from semantic_digital_twin.semantic_annotations.qualities.relationship_marker import (
-    IsQualityRelationship,
-)
+from krrood.formal_ontology.quality import IsQualityRelationship
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     MassDensity,
     MaterialElasticity,
@@ -20,14 +18,14 @@ from semantic_digital_twin.semantic_annotations.qualities.quality import (
     PhysicalThickness,
 )
 from semantic_digital_twin.semantic_annotations.qualities.relationship import (
-    HasQualities,
+    HasPhysicalQualities,
 )
 
 # %% Qualities of food
 
 
 @dataclass(eq=False, kw_only=True)
-class HasRipeness(HasQualities, Mixin):
+class HasRipeness(HasPhysicalQualities, Mixin):
     """
     A mixin class for semantic annotations that ripen.
     """
@@ -46,7 +44,7 @@ class HasRipeness(HasQualities, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasMassDensity(HasQualities, Mixin):
+class HasMassDensity(HasPhysicalQualities, Mixin):
     """
     A mixin class for semantic annotations made of a material with a mass density.
     """
@@ -83,7 +81,7 @@ class HasMaterialElasticity(HasMassDensity, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
-class HasPhysicalThickness(HasQualities, Mixin):
+class HasPhysicalThickness(HasPhysicalQualities, Mixin):
     """
     A mixin class for semantic annotations that are the outer covering of an object,
     such as the peel of a fruit or the shell of an egg.

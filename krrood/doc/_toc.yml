@@ -53,6 +53,7 @@ parts:
     - file: formal_ontology/intro
       sections:
         - file: formal_ontology/dolce
+        - file: formal_ontology/qualities
 
 - caption: Role Pattern
   chapters:

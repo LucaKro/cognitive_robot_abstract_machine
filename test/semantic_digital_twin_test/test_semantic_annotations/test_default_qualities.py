@@ -20,9 +20,7 @@ from semantic_digital_twin.semantic_annotations.qualities.quality import (
     MaterialElasticity,
     Quality,
 )
-from semantic_digital_twin.semantic_annotations.qualities.relationship_marker import (
-    IsQualityRelationship,
-)
+from krrood.formal_ontology.quality import IsQualityRelationship
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Apple,
     AppleFlesh,

@@ -1,8 +1,7 @@
 """
-The participation relationship of DOLCE :cite:p:`masolo2003wonderweb` (§3.3.4):
-
-perdurants whose fields hold the endurants that take part in them, such as a lecture and
-its speaker.
+Perdurants whose fields hold the endurants that take part in them, such as a lecture and
+its speaker: the participation relationship of DOLCE :cite:p:`masolo2003wonderweb`
+(§3.3.4).
 """
 
 from __future__ import annotations

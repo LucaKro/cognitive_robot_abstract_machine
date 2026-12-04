@@ -190,12 +190,11 @@ Report.owned_relationship_types()
 
 ### A new kind, or a new type of related entity
 
-The kinds directly below
-{py:class}`~krrood.formal_ontology.semantic_relationship.IsSemanticRelationship` are
-formal relations, which hold in every domain, such as parthood and quality inherence in
-DOLCE {cite:p}`masolo2003wonderweb`. A domain relation is no kind of its own: authorship,
-for example, would specialise a formal relation such as participation in the writing of
-a document, once krrood has it.
+The kinds {py:mod}`krrood.formal_ontology` provides are formal relations, which hold in
+every domain, such as parthood and quality inherence in DOLCE
+{cite:p}`masolo2003wonderweb` (see {doc}`dolce` and {doc}`qualities`). A domain relation
+is no kind of its own: authorship, for example, specialises participation, of an author
+in the writing of a document.
 
 A domain specialises a kind of relationship by subclassing its marker, and binds the
 narrower kind once, in a subclass of the owner class that its own classes inherit. That
@@ -208,9 +207,10 @@ to it as to any other quality.
 ## Compared with ontology languages
 
 Each kind of semantic relationship plays the role an *object property* plays in OWL
-{cite:p}`w3c2012owl2`. Two of the kinds match relations of DOLCE
-{cite:p}`masolo2003wonderweb`: the part-whole relationship its *parthood*, and the
-quality relationship its *quality inherence*. Two differences matter in practice:
+{cite:p}`w3c2012owl2`, and each kind {py:mod}`krrood.formal_ontology` provides is a
+relation of DOLCE {cite:p}`masolo2003wonderweb`, such as the part-whole relationship its
+*parthood* and the quality relationship its *quality inherence*. Two differences matter
+in practice:
 
 - **No assumption about absence.** A field that holds nothing does not say whether the
   object is related to nothing or the relation is not known yet, as when a handle has not
