@@ -5,6 +5,9 @@ Tests of the semantic annotations of an environment and how they are found in a 
 import logging
 
 import numpy as np
+import pytest
+
+import semantic_digital_twin
 
 from krrood.adapters.json_serializer import from_json, to_json
 from krrood.entity_query_language.core.base_expressions import SymbolicExpression
@@ -886,6 +889,23 @@ def test_every_marked_field_of_an_annotation_is_owned(annotation_type):
     IsSemanticRelationship.check_each_marked_field_has_an_owner_class(
         clazz=annotation_type
     )
+
+
+@pytest.mark.parametrize(
+    "relationship_type",
+    [
+        relationship_type
+        for relationship_type in recursive_subclasses(IsSemanticRelationship)
+        if relationship_type.__module__.startswith(semantic_digital_twin.__name__)
+    ],
+    ids=lambda relationship_type: relationship_type.__qualname__,
+)
+def test_every_kind_of_relationship_specialises_a_formal_relation(relationship_type):
+    """
+    A kind of relationship the semantic digital twin defines is a domain relation, so it
+    specialises a kind of krrood's formal ontology rather than standing on its own.
+    """
+    assert IsSemanticRelationship not in relationship_type.__bases__
 
 
 @pytest.mark.parametrize(

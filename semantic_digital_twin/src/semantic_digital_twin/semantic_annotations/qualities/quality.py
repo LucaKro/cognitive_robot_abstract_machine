@@ -11,11 +11,13 @@ from __future__ import annotations
 # %% Imports
 
 from abc import ABC
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from typing_extensions import Self
 
+from krrood.formal_ontology.basic_category import PhysicalQuality
+from krrood.formal_ontology.quality import HasQuale, IsQualeRelationship
 from krrood.patterns.classproperty import classproperty
 from krrood.random_events.interval import Bound, SimpleInterval
 from semantic_digital_twin.semantic_annotations.qualities.exceptions import (
@@ -27,7 +29,7 @@ from semantic_digital_twin.semantic_annotations.qualities.exceptions import (
 
 
 @dataclass(kw_only=True)
-class Quality(ABC):
+class Quality(PhysicalQuality, HasQuale, ABC):
     """
     An aspect of exactly one bearer that cannot exist without it and is not a part of it,
     such as the ripeness of a fruit. Its value changes while the bearer stays the same.
@@ -101,7 +103,7 @@ class Ripeness(Quality):
     :attr:`stage` classifies the value.
     """
 
-    value: SimpleInterval
+    value: SimpleInterval = field(metadata=IsQualeRelationship().as_dict())
     """
     The position of the ripeness on :attr:`scale`: a single point when it was measured,
     or the interval of a :class:`RipenessStage` when only the stage is known.
@@ -165,7 +167,7 @@ class MassDensity(PhysicsQuality):
     :cite:`wikipedia_density`.
     """
 
-    value: SimpleInterval
+    value: SimpleInterval = field(metadata=IsQualeRelationship().as_dict())
     """
     The mass density on :attr:`scale`: a single point when it was measured, or the range its
     measurements spread over.
@@ -336,7 +338,7 @@ class PhysicalThickness(PhysicsQuality):
     the shell of an egg, is across its surface, in metres.
     """
 
-    value: SimpleInterval
+    value: SimpleInterval = field(metadata=IsQualeRelationship().as_dict())
     """
     The thickness on :attr:`scale`: a single point when it was measured, or the range its
     measurements spread over.

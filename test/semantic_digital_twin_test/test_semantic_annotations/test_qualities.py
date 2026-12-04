@@ -22,9 +22,9 @@ from semantic_digital_twin.semantic_annotations.qualities.exceptions import (
 )
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.qualities.mixins import HasRipeness
-from semantic_digital_twin.semantic_annotations.qualities.relationship_marker import (
-    IsQualityRelationship,
-)
+from krrood.formal_ontology.quality import IsQualityRelationship
+from krrood.formal_ontology.semantic_relationship import IsSemanticRelationship
+from krrood.utils import recursive_subclasses
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     Quality,
     Ripeness,
@@ -125,6 +125,35 @@ def test_stages_cover_the_ripeness_scale_without_overlap() -> None:
         covered = covered.union_with(other=stage_interval)
 
     assert covered == Ripeness.scale.as_composite_set()
+
+
+def test_the_quale_of_a_ripeness_is_its_value() -> None:
+    """
+    A ripeness known only by its stage is in the interval of that stage.
+    """
+    ripeness = Ripeness.from_stage(stage=RipenessStage.RIPE)
+
+    assert ripeness.quales == [RipenessStage.RIPE.value]
+
+
+@pytest.mark.parametrize(
+    "quality_type",
+    recursive_subclasses(Quality),
+    ids=lambda quality_type: quality_type.__qualname__,
+)
+def test_every_quale_field_of_a_quality_is_owned_and_relates_admitted_categories(
+    quality_type: type[Quality],
+) -> None:
+    """
+    Every quale field of a quality belongs to its owner class and relates a physical
+    quality to what the field holds.
+    """
+    IsSemanticRelationship.check_each_marked_field_has_an_owner_class(
+        clazz=quality_type
+    )
+    IsSemanticRelationship.check_each_marked_field_relates_admitted_categories(
+        clazz=quality_type
+    )
 
 
 # %% Ripeness of fruits
