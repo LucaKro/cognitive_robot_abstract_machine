@@ -185,7 +185,7 @@ def test_build_bloated_obstacle_collection_includes_bloated_walls():
                 parent=root,
                 child=obstacle_body,
                 parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    -2.0, 0.0, 0.0, reference_frame=root
+                    x=-2.0, y=0.0, z=0.0, reference_frame=root
                 ),
             )
         )
@@ -195,7 +195,7 @@ def test_build_bloated_obstacle_collection_includes_bloated_walls():
                 parent=root,
                 child=wall_body,
                 parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    2.0, 0.0, 0.0, reference_frame=root
+                    x=2.0, y=0.0, z=0.0, reference_frame=root
                 ),
             )
         )
