@@ -97,8 +97,14 @@ def test_bolt_models_head_and_shaft_as_part_whole_relationships() -> None:
     Verify :class:`Bolt` models :class:`BoltHead` and :class:`BoltShaft` as part-whole
     relationships and mounts both parts under its root body.
     """
-    assert IsPartWholeRelationship.of_field(clazz=Bolt, field_name="head") is not None
-    assert IsPartWholeRelationship.of_field(clazz=Bolt, field_name="shaft") is not None
+    assert (
+        IsPartWholeRelationship.attached_to_field(clazz=Bolt, field_name="head")
+        is not None
+    )
+    assert (
+        IsPartWholeRelationship.attached_to_field(clazz=Bolt, field_name="shaft")
+        is not None
+    )
 
     world, bolt_body = _build_world_with_body(name="bolt")
     head_body = Body(name=PrefixedName(name="bolt_head"))

@@ -188,11 +188,11 @@ print("panel.emergency_button is panel_button:", panel.emergency_button is panel
 
 If you try to add a part whose type matches none of the part-whole relationship fields, `add`
 refuses with
-{py:class}`semantic_digital_twin.exceptions.NoFieldAcceptsEntity` — a `ControlPanel` has nowhere to put
+{py:class}`krrood.formal_ontology.exceptions.NoFieldAcceptsEntity` — a `ControlPanel` has nowhere to put
 a `Drawer`:
 
 ```{code-cell} ipython3
-from semantic_digital_twin.exceptions import NoFieldAcceptsEntity
+from krrood.formal_ontology.exceptions import NoFieldAcceptsEntity
 
 with world.modify_world():
     stray_drawer = Drawer.create_with_new_body_in_world(

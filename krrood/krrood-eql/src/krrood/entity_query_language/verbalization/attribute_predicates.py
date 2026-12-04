@@ -121,7 +121,7 @@ def resolve_boolean_predicate(attribute: Attribute) -> BooleanPredicate:
         :class:`~krrood.entity_query_language.verbalization.grammar_metadata.GrammarMetadata`, or the
         :func:`default_boolean_predicate` heuristic when the field declares none.
     """
-    metadata = GrammarMetadata.of_field(
+    metadata = GrammarMetadata.attached_to_field(
         clazz=attribute._owner_class_, field_name=attribute._attribute_name_
     )
     if metadata is not None and metadata.boolean_predicate is not None:

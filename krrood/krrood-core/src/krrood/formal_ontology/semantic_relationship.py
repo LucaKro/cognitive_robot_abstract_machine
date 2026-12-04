@@ -1,9 +1,10 @@
 """
-The semantic relationships of annotations to the entities held in their fields, such as
-the parts of a whole or the qualities of a fruit.
+The semantic relationships of an object to the entities held in its fields, such as the
+parts of a whole or the qualities of a thing.
 
 Each kind of relationship marks its fields with its own subclass of
-:class:`IsSemanticRelationship`.
+:class:`IsSemanticRelationship`, and a class with such fields inherits the owner class
+of that kind, which binds the kind as a type parameter.
 """
 
 from __future__ import annotations
@@ -12,17 +13,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from typing_extensions import TYPE_CHECKING, Any
+from typing_extensions import TYPE_CHECKING, Any, TypeVar
 
 from krrood.class_diagrams.class_diagram import WrappedClass
-from krrood.patterns.field_metadata import FieldMetadata
-from krrood.patterns.mixin import Mixin
-from semantic_digital_twin.exceptions import (
+from krrood.formal_ontology.exceptions import (
     NoFieldAcceptsEntity,
+    RelationshipFieldWithoutOwner,
     SeveralFieldsAcceptEntity,
     UnknownSemanticRelationshipField,
 )
-from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
+from krrood.patterns.field_metadata import FieldMetadata
+from krrood.patterns.mixin import Mixin
+from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 
 if TYPE_CHECKING:
     from krrood.class_diagrams.wrapped_field import WrappedField
@@ -34,24 +36,70 @@ if TYPE_CHECKING:
 class IsSemanticRelationship(FieldMetadata):
     """
     Marks a field as holding entities its owner is related to by one kind of semantic
-    relationship.
+    relationship, a relation in the sense of an OWL object property
+    :cite:p:`w3c2012owl2`.
 
     Each kind of relationship is a subclass.
     """
+
+    @classmethod
+    def check_each_marked_field_has_an_owner_class(cls, *, clazz: type) -> None:
+        """
+        :param clazz: The class whose fields are checked.
+        :raises RelationshipFieldWithoutOwner: If a field of ``clazz`` is marked with a
+            kind of relationship, of this kind or a narrower one, that no owner class
+            of ``clazz`` binds, nor a broader kind of it.
+        """
+        owned_relationship_types = (
+            clazz.owned_relationship_types()
+            if issubclass(clazz, HasSemanticRelationships)
+            else []
+        )
+        for wrapped_field in WrappedClass(clazz=clazz).fields_with_metadata(
+            metadata_type=cls
+        ):
+            relationship_type = type(
+                cls.attached_to_wrapped_field(wrapped_field=wrapped_field)
+            )
+            if not any(
+                issubclass(relationship_type, owned_relationship_type)
+                for owned_relationship_type in owned_relationship_types
+            ):
+                raise RelationshipFieldWithoutOwner(
+                    clazz=clazz,
+                    field_name=wrapped_field.field.name,
+                    relationship_type=relationship_type,
+                    owned_relationship_types=owned_relationship_types,
+                )
 
 
 # %% Relationships
 
 
 @dataclass(eq=False, kw_only=True)
-class HasSemanticRelationships(SemanticAnnotation, Mixin):
+class HasSemanticRelationships(SubClassSafeGeneric, Mixin):
     """
-    Base for annotations related to entities through fields marked with a kind of
-    :class:`IsSemanticRelationship`.
+    Base of the owner classes of the kinds of semantic relationship, each declaring a
+    type parameter bound to :class:`IsSemanticRelationship` for its kind.
 
-    An annotation can have several kinds of relationship at once, such as the parts and
-    the qualities of a fruit, so each method takes the kind it is about.
+    An object can have several kinds at once, such as the parts and the qualities of a
+    fruit, so each method takes the kind it is about.
     """
+
+    @classmethod
+    def owned_relationship_types(cls) -> list[type[IsSemanticRelationship]]:
+        """
+        :return: The kinds of relationship the owner classes of this class bind, one per
+            owner class.
+        """
+        return [
+            cls.get_type_of_generic_parameter(parameter=parameter)
+            for base in cls.__mro__
+            for parameter in vars(base).get("__parameters__", ())
+            if isinstance(parameter, TypeVar)
+            and isinstance(parameter.__bound__, type)
+            and issubclass(parameter.__bound__, IsSemanticRelationship)
+        ]
 
     @classmethod
     def semantic_relationship_fields(
@@ -92,7 +140,7 @@ class HasSemanticRelationships(SemanticAnnotation, Mixin):
         field_name: str = "",
     ) -> WrappedField:
         """
-        :param entity: The entity to relate this annotation to.
+        :param entity: The entity to relate this object to.
         :param relationship_type: The kind of relationship.
         :param field_name: The name of the field to consider; when empty, every field of
             ``relationship_type`` is considered.
@@ -113,7 +161,7 @@ class HasSemanticRelationships(SemanticAnnotation, Mixin):
             ]
             if not named_fields:
                 raise UnknownSemanticRelationshipField(
-                    annotation=type(self),
+                    subject_type=type(self),
                     field_name=field_name,
                     relationship_type=relationship_type,
                     available_fields=[
@@ -128,11 +176,11 @@ class HasSemanticRelationships(SemanticAnnotation, Mixin):
         ]
         if not matches:
             raise NoFieldAcceptsEntity(
-                annotation=self, entity=entity, relationship_type=relationship_type
+                subject=self, entity=entity, relationship_type=relationship_type
             )
         if len(matches) > 1:
             raise SeveralFieldsAcceptEntity(
-                annotation=self,
+                subject=self,
                 entity=entity,
                 relationship_type=relationship_type,
                 field_names=[match.field.name for match in matches],

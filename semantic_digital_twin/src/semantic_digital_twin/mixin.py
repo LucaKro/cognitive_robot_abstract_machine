@@ -1,6 +1,6 @@
 """
-Properties of world entities that only simulators read, and the mixin that carries
-them.
+Properties of world entities that only a simulator reads, and the mixin that lets an
+entity carry them.
 """
 
 from __future__ import annotations
@@ -51,7 +51,9 @@ class SimulatorAdditionalProperty:
         :param field_name: One of this property's fields.
         :return: The simulator's name for it.
         """
-        renamed = SimulatorAttributeName.of_field(clazz=cls, field_name=field_name)
+        renamed = SimulatorAttributeName.attached_to_field(
+            clazz=cls, field_name=field_name
+        )
         return field_name if renamed is None else renamed.attribute_name
 
 
