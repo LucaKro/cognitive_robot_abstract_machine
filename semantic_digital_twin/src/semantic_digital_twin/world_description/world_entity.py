@@ -1,7 +1,6 @@
 """
-The entities a world is made of: kinematic structure entities such as bodies and
-regions, the connections between them, the actuators that drive them, and the semantic
-annotations that give groups of them a meaning.
+The entities a world is made of: its bodies and regions, the connections and actuators
+between them, and the semantic annotations that give them meaning.
 """
 
 from __future__ import annotations
@@ -862,17 +861,20 @@ class SemanticAnnotation(WorldEntityWithSimulatorProperties):
 
         :return: Every kinematic structure entity and semantic annotation held in the
             required fields of this annotation, the elements of list and set fields one
-            by one.
+            by one, those of a set field ordered by their :attr:`id`.
         """
         entities = []
         for field_name in self._required_field_names():
             value = getattr(self, field_name)
             values = value if isinstance(value, (list, set)) else [value]
-            entities.extend(
+            field_entities = [
                 entity
                 for entity in values
                 if isinstance(entity, (KinematicStructureEntity, SemanticAnnotation))
-            )
+            ]
+            if isinstance(value, set):
+                field_entities.sort(key=lambda entity: entity.id)
+            entities.extend(field_entities)
         return tuple(entities)
 
     def __hash__(self) -> int:
