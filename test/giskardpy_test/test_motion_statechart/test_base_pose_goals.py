@@ -16,6 +16,7 @@ from giskardpy.motion_control import MotionControl
 from giskardpy.motion_statechart.tasks.drive_tasks import (
     MobileBasePoseGoal,
     DifferentialDriveBaseGoal,
+    FlyingBaseGoal,
     HolonomicBaseGoal,
     BaseOrientation,
     BasePosition,
@@ -81,7 +82,9 @@ def test_a_differential_drive_goal_drives_the_drive_of_the_robot(
     assert goal.threshold == 0.05
 
 
-@pytest.mark.parametrize("goal_type", [HolonomicBaseGoal, DifferentialDriveBaseGoal])
+@pytest.mark.parametrize(
+    "goal_type", [HolonomicBaseGoal, DifferentialDriveBaseGoal, FlyingBaseGoal]
+)
 def test_a_drive_goal_cannot_move_a_robot_without_a_mobile_base(
     self_collision_bot_world: World, goal_type: type[MobileBasePoseGoal]
 ) -> None:

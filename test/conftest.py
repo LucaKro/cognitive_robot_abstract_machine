@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import threading
+from pathlib import Path
 import time
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -86,6 +87,8 @@ from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.robots.minimal_robot import MinimalRobot
 from semantic_digital_twin.robots.pr2 import PR2
 from semantic_digital_twin.robots.stretch import Stretch
+from semantic_digital_twin.robots.x3_uav import X3UAV
+from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.robots.tiago import Tiago
 from semantic_digital_twin.robots.tracy import Tracy, TracyJoint
 from semantic_digital_twin.robots.armar7 import Armar7
@@ -576,6 +579,30 @@ def world_with_urdf_factory(
         c_root_bf.origin = robot_starting_pose
 
     return world_with_urdf
+
+
+@pytest.fixture()
+def x3_uav_world() -> World:
+    """
+    A world holding the X3 UAV of the Gazebo demo, read from the description the demo
+    publishes, on its flying drive at the origin.
+    """
+    description = (
+        Path(__file__).parents[1]
+        / "giskardpy"
+        / "demos"
+        / "giskardpy_x3_gazebo_demo"
+        / "x3_uav.urdf"
+    ).read_text()
+    world = World()
+    with world.modify_world():
+        world.add_kinematic_structure_entity(
+            kinematic_structure_entity=Body(name=PrefixedName(name="map"))
+        )
+    RobotSpecification.specify_real_robot(
+        semantic_annotation_type=X3UAV, urdf=description
+    ).spawn(world=world)
+    return world
 
 
 @pytest.fixture(scope="session")

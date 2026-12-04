@@ -107,8 +107,8 @@ from semantic_digital_twin.world_description.connections import (
     ActiveConnection,
     ActiveConnection1DOF,
     FixedConnection,
+    Drive,
     ScrewAxisConnection,
-    WheeledDrive,
 )
 from semantic_digital_twin.world_description.degree_of_freedom import (
     DegreeOfFreedom,
@@ -1048,7 +1048,7 @@ class Neck(
     """
 
 
-TGenericDrive = TypeVar("TGenericDrive", bound=WheeledDrive)
+TGenericDrive = TypeVar("TGenericDrive", bound=Drive)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -1118,7 +1118,7 @@ class MobileBase(
         )
 
     @property
-    def drive(self) -> WheeledDrive:
+    def drive(self) -> Drive:
         """
         The drive attaching the root of this base's robot to its parent.
 
@@ -1195,7 +1195,7 @@ class MobileBase(
             return
         self.declare_drive_servos(drive=drive)
 
-    def declare_drive_servos(self, *, drive: WheeledDrive) -> None:
+    def declare_drive_servos(self, *, drive: Drive) -> None:
         """
         Drive every degree of freedom the drive attaching this base to its ``odom`` is
         commanded with, such as its translational velocities and its yaw, with the
@@ -1560,12 +1560,12 @@ class AbstractRobot(Agent, HasRobotParts, ABC):
         self.tighten_dof_velocity_limits_proportionally(maximum_velocity=1)
 
     @property
-    def drive(self) -> WheeledDrive | None:
+    def drive(self) -> Drive | None:
         """
         The connection which the robot uses for driving.
         """
         parent_connection = self.root.parent_connection
-        if isinstance(parent_connection, WheeledDrive):
+        if isinstance(parent_connection, Drive):
             return parent_connection
         return None
 
