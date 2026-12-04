@@ -14,10 +14,10 @@ from numpy.testing import assert_allclose
 from scipy.spatial.transform import Rotation
 
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Point3,
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
     ScrewAxis,
-    Vector3,
+    Vector3Dimensional,
 )
 from semantic_digital_twin.articulation_estimation.exceptions import (
     NotHomogeneousTransformationError,
@@ -54,18 +54,22 @@ class ObservedScrewMotion:
     The positions at which the child is observed.
     """
 
-    parent_T_connection: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
-            x=0.4, y=-0.2, z=0.3, roll=0.1, pitch=0.2, yaw=0.3
+    parent_T_connection: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=0.4, y=-0.2, z=0.3, roll=0.1, pitch=0.2, yaw=0.3
+            )
         )
     )
     """
     The pose of the connection frame relative to the parent.
     """
 
-    connection_T_child: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
-            x=0.5, y=0.1, z=-0.2, roll=-0.3, pitch=0.1, yaw=0.4
+    connection_T_child: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=0.5, y=0.1, z=-0.2, roll=-0.3, pitch=0.1, yaw=0.4
+            )
         )
     )
     """
@@ -77,8 +81,8 @@ class ObservedScrewMotion:
         :return: The child's poses at :attr:`positions`, each disturbed by ``noise``.
         """
         world = World()
-        parent = Body(name=PrefixedName("parent"))
-        child = Body(name=PrefixedName("child"))
+        parent = Body(name=PrefixedName(name="parent"))
+        child = Body(name=PrefixedName(name="child"))
         with world.modify_world():
             connection = ScrewAxisConnection.create_with_dofs(
                 world=world,
@@ -88,7 +92,7 @@ class ObservedScrewMotion:
                 connection_T_child_expression=self.connection_T_child,
                 screw_axis=self.screw_axis,
             )
-            world.add_connection(connection)
+            world.add_connection(connection=connection)
         poses = []
         for position in self.positions:
             connection.position = position
@@ -109,13 +113,13 @@ class ObservedScrewMotion:
             @ self.screw_axis.unit_direction.to_np()[:3]
         )
 
-    def distance_from_axis(self, *, point: Point3) -> float:
+    def distance_from_axis(self, *, point: Point3Dimensional) -> float:
         """
         :return: How far ``point``, in the parent frame, lies from the screw axis.
         """
         _, distance = point.project_to_line(
-            line_point=Point3(*self.parent_T_connection.to_np()[:3, 3]),
-            line_direction=Vector3(*self.axis_direction_in_parent),
+            line_point=Point3Dimensional(*self.parent_T_connection.to_np()[:3, 3]),
+            line_direction=Vector3Dimensional(*self.axis_direction_in_parent),
         )
         return float(distance)
 
@@ -167,7 +171,7 @@ def screw_motions() -> dict[str, ObservedScrewMotion]:
     """
     :return: A revolute, a prismatic and a helical motion, by those names.
     """
-    axis = Vector3.unit_vector(1, 2, 2)
+    axis = Vector3Dimensional.unit_vector(x=1, y=2, z=2)
     return {
         "revolute": ObservedScrewMotion(
             screw_axis=ScrewAxisConnection.create_revolute_screw_axis(axis=axis)
@@ -323,7 +327,7 @@ def test_fit_recovers_the_screw_axis_of_a_turning_child(
     assert float(fit.screw_axis.translation_per_radian) == pytest.approx(
         float(
             motion.screw_axis.translation_per_unit_position.dot(
-                motion.screw_axis.unit_direction
+                other=motion.screw_axis.unit_direction
             )
         ),
         abs=0.002,
@@ -415,7 +419,7 @@ def test_fit_follows_a_rotation_past_half_a_revolution(
     """
     motion = ObservedScrewMotion(
         screw_axis=ScrewAxisConnection.create_revolute_screw_axis(
-            axis=Vector3.unit_vector(1, 2, 2)
+            axis=Vector3Dimensional.unit_vector(x=1, y=2, z=2)
         ),
         positions=np.linspace(0.0, 5.0, 15),
     )
@@ -435,11 +439,11 @@ def fitted_world(*, fit: ScrewMotionFit) -> tuple[World, Body, Body, Connection]
         child.
     """
     world = World()
-    parent = Body(name=PrefixedName("parent"))
-    child = Body(name=PrefixedName("child"))
+    parent = Body(name=PrefixedName(name="parent"))
+    child = Body(name=PrefixedName(name="child"))
     with world.modify_world():
         connection = fit.create_connection(world=world, parent=parent, child=child)
-        world.add_connection(connection)
+        world.add_connection(connection=connection)
     return world, parent, child, connection
 
 
@@ -477,9 +481,8 @@ def test_created_connection_takes_the_fitted_screw_axis_as_it_is(
     motion_name: str, observation_noise: ObservationNoise
 ):
     """
-    The connection frame sits on the fitted screw axis, along the parent's axes, and the
-    connection's screw axis is the fitted one, moved there: the same rotation, and a
-    translation along the axis by the fitted pitch.
+    The connection frame is the parent's, and the connection's screw axis is the fitted
+    one, wherever it lies.
     """
     fit = ScrewMotionFit.fit(
         observations=screw_motions()[motion_name].observe(
@@ -489,23 +492,36 @@ def test_created_connection_takes_the_fitted_screw_axis_as_it_is(
     )
     world, parent, child, connection = fitted_world(fit=fit)
 
-    parent_T_connection = connection.parent_T_connection_expression.to_np()
-    assert_allclose(parent_T_connection[:3, :3], np.eye(3))
-    assert_allclose(
-        parent_T_connection[:3, 3], fit.screw_axis.axis_point_closest_to_origin[:3]
+    assert_allclose(connection.parent_T_connection_expression.to_np(), np.eye(4))
+    assert_allclose(connection.screw_axis.to_np(), fit.screw_axis.to_np())
+
+
+@pytest.mark.parametrize("motion_name", list(screw_motions()))
+def test_created_connection_moved_onto_its_axis_moves_the_child_as_before(
+    motion_name: str, observation_noise: ObservationNoise
+):
+    """
+    Moving the created connection's frame onto its screw axis, as parsed joints have it,
+    leaves the child where the fit predicts it.
+    """
+    fit = ScrewMotionFit.fit(
+        observations=screw_motions()[motion_name].observe(
+            noise=observation_noise, seed=5
+        ),
+        noise=observation_noise,
     )
-    rotation = fit.screw_axis.rotation_per_unit_position.to_np()[:3]
-    assert_allclose(connection.screw_axis.rotation_per_unit_position[:3], rotation)
-    expected_translation = (
-        float(fit.screw_axis.translation_per_radian) * rotation
-        if fit.screw_axis.turns_body()
-        else fit.screw_axis.translation_per_unit_position.to_np()[:3]
-    )
-    assert_allclose(
-        connection.screw_axis.translation_per_unit_position[:3],
-        expected_translation,
-        atol=1e-12,
-    )
+    world, parent, child, connection = fitted_world(fit=fit)
+
+    moved = connection.move_connection_frame_onto_axis()
+
+    assert moved.screw_axis.passes_through_origin
+    for position, predicted in zip(fit.positions, fit.predicted_parent_T_child_stack):
+        moved.position = position
+        assert_allclose(
+            world.compute_forward_kinematics_np(root=parent, tip=child),
+            predicted,
+            atol=1e-9,
+        )
 
 
 def test_fit_with_an_unnormalized_screw_axis_raises(
@@ -525,7 +541,7 @@ def test_fit_with_an_unnormalized_screw_axis_raises(
         replace(
             fit,
             screw_axis=ScrewAxis(
-                rotation_per_unit_position=Vector3(0, 0, 2),
-                translation_per_unit_position=Vector3(),
+                rotation_per_unit_position=Vector3Dimensional(0, 0, 2),
+                translation_per_unit_position=Vector3Dimensional(),
             ),
         )

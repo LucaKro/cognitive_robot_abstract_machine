@@ -14,9 +14,9 @@ from typing_extensions import TYPE_CHECKING, Self
 
 from krrood.patterns.classproperty import classproperty
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
+    HomogeneousTransformationMatrix3Dimensional,
     ScrewAxis,
-    Vector3,
+    Vector3Dimensional,
 )
 from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
@@ -433,8 +433,10 @@ class ScrewMotionFit:
             noise=noise,
             reference_parent_T_child=normalized.reference_parent_T_child,
             screw_axis=ScrewAxis(
-                rotation_per_unit_position=Vector3(*normalized.screw_axis_entries[:3]),
-                translation_per_unit_position=Vector3(
+                rotation_per_unit_position=Vector3Dimensional(
+                    *normalized.screw_axis_entries[:3]
+                ),
+                translation_per_unit_position=Vector3Dimensional(
                     *normalized.screw_axis_entries[3:]
                 ),
             ),
@@ -514,33 +516,6 @@ class ScrewMotionFit:
             predicted_stack=self.predicted_parent_T_child_stack,
         )
 
-    @property
-    def parent_T_connection(self) -> HomogeneousTransformationMatrix:
-        """
-        The connection frame of :meth:`create_connection`: at the point of the screw
-        axis closest to the parent's origin, along the parent's axes.
-
-        A screw axis connection needs its axis to pass through the connection frame's
-        origin.
-        """
-        return HomogeneousTransformationMatrix.from_point_rotation_matrix(
-            point=self.screw_axis.axis_point_closest_to_origin
-        )
-
-    @property
-    def connection_screw_axis(self) -> ScrewAxis:
-        r"""
-        :attr:`screw_axis` in :attr:`parent_T_connection`'s frame: the same rotation
-        :math:`\omega`, and the translation :math:`v + \omega \times q` of the point of
-        the child at the frame's origin :math:`q`, which only advances along the axis.
-        """
-        rotation = self.screw_axis.rotation_per_unit_position
-        return ScrewAxis(
-            rotation_per_unit_position=rotation,
-            translation_per_unit_position=self.screw_axis.translation_per_unit_position
-            + rotation.cross(self.screw_axis.axis_point_closest_to_origin.vector3),
-        )
-
     def create_connection(
         self,
         *,
@@ -550,20 +525,22 @@ class ScrewMotionFit:
     ) -> ScrewAxisConnection:
         """
         Creates a connection that moves ``child`` as the fit does, with its degrees of
-        freedom added to ``world``.
+        freedom added to ``world``. Its frame is the parent's and its screw axis is
+        :attr:`screw_axis` as it is; once the connection is in ``world``,
+        :meth:`~ScrewAxisConnection.move_connection_frame_onto_axis` puts the frame on
+        the axis, as parsed joints have it.
 
         :param world: The world in which to add the degrees of freedom.
         :param parent: The parent of the observed poses.
         :param child: The child of the observed poses.
         :return: The connection, not yet added to ``world``.
         """
-        parent_T_connection = self.parent_T_connection
         return ScrewAxisConnection.create_with_dofs(
             world=world,
             parent=parent,
             child=child,
-            parent_T_connection_expression=parent_T_connection,
-            connection_T_child_expression=parent_T_connection.inverse()
-            @ HomogeneousTransformationMatrix(data=self.reference_parent_T_child),
-            screw_axis=self.connection_screw_axis,
+            connection_T_child_expression=HomogeneousTransformationMatrix3Dimensional(
+                data=self.reference_parent_T_child
+            ),
+            screw_axis=self.screw_axis,
         )

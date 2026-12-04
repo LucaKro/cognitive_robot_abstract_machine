@@ -1,9 +1,9 @@
 # Estimating connections from recorded motions
 
-The [screw motion fit](articulation_estimation.md) recovers the axis of a real joint, recorded by
-motion capture, to a median of 1.32° in direction and 2.15 mm in position for hinges, and 1.40° in
-direction for slides. With a tenth of the motion seen, its median error is 10.8° for hinges and 17.0°
-for slides. This page describes the experiment behind these numbers, how to run it, and the other
+The [screw motion fit](articulation_estimation.md) predicts where the handle of a real door, lid or
+drawer, recorded by motion capture, goes next. After seeing a tenth of the motion, its median error
+over the rest of the motion is 1.8 cm for hinges and 2.7 cm for slides; after half, 0.54 cm and
+1.0 cm. This page describes the experiment behind these numbers, how to run it, and the other
 estimators measured on the same recordings.
 
 ## The recordings
@@ -19,30 +19,30 @@ relative to the parent part at each of them is one observation. A recording ther
 joint motion per joint that moved, with a median of 869 observations for revolute joints and 1,038
 for prismatic ones, and up to 6,911.
 
-## What the fit is compared with
+## How a fit is judged
 
-The dataset gives no axes for its joints. Each joint motion is therefore compared with a *reference*
-made from the fits of the other recordings of the same joint: the same object, the same recording
-date (which fixes where the markers sat) and the same joint. The reference takes the mean direction
-of those fits and, for a revolute joint, the median of their axis points and of their pitches, so
-that one poor fit does not move it.
+The dataset gives no axes for its joints, and the axes of its URDF models were themselves fitted to
+the motion capture. What the dataset does measure accurately is the motion of each part. A fit is
+therefore judged by how well its screw axis predicts that motion:
 
-- A joint is evaluated only with at least three recordings, so that every reference combines at
-  least two fits.
-- A recording counts only if the joint moved at least 15° or 5 cm in it, since a part that barely
-  moves shows little of its axis.
-- The reference is not ground truth. A bias all recordings of a joint share, such as a marker set
-  placed off the part's true frame, does not show in it.
+- The *handle* of a joint is the point of the child part where a hand or a gripper would usually
+  pull: for a revolute joint the point of its surface farthest from the axis, among those near the
+  middle of the part along the axis; for a prismatic joint the point foremost in the direction of
+  motion. The surface comes from the dataset's meshes of the parts, and the axis that places the
+  handle is the fit of the whole motion.
+- From the last observation a fit has seen on, the prediction moves the child along the fitted screw
+  axis $S$ to the position that comes closest to each later observation: the projection of the
+  logarithm of the displacement since the last seen observation onto $S$. The error is the distance
+  between the predicted and the recorded handle.
+- The results report the median of that distance over the rest of the motion and its largest value.
 
-The comparison reports:
-- the angle between the fitted direction and the reference's;
-- for a revolute joint, the distance between the two axes next to the child part, and the
-  difference in pitch;
-- for a prismatic joint, how much the fit turns the child per meter it slides.
+A fit thus has to get the direction, the location and the pitch of the axis right to the degree that
+they matter where the part is held, and is not asked when the joint will be at which position, which
+depends on the person moving it. The fit of the whole motion, predicting its own motion, shows what a
+screw cannot explain, such as the play of a hinge or markers shaking on a flexible part.
 
-For a prismatic joint the fitted direction is the direction in which the child's origin moves,
-$v + \omega \times p$ for a screw axis $(\omega, v)$ and the child's position $p$: $v$ alone is the
-velocity of the parent's origin, which depends on where that origin lies once the fit turns at all.
+A recording counts only if the joint moved at least 15° or 5 cm in it, since a part that barely
+moves shows little of its axis.
 
 ## The noise
 
@@ -55,108 +55,51 @@ a simulated door with 2 mrad of orientation noise the estimate was 1.15 mrad.
 
 ## Results
 
-| Joint kind | Motions | Objects | Direction, median [90th percentile] | Axis distance | Pitch |
-| --- | --- | --- | --- | --- | --- |
-| Revolute | 275 | 11 | 1.32° [5.06°] | 2.15 mm [11.1 mm] | 0.53 mm/rad |
-| Prismatic | 138 | 5 | 1.40° [3.75°] | | |
+The distance between the predicted and the recorded handle, median over the motions [90th
+percentile], for the fit of the whole motion and for the fits of the observations up to a share of
+the motion's *excursion*, the farthest the joint has moved. The excursion is the fitted angle for a
+revolute joint and the distance the child's origin travelled for a prismatic one, each a running
+median over 25 observations, so that an outlier, which the fit may place whole revolutions away,
+does not count.
 
-Five revolute and five prismatic motions are more than 10° off their reference. The prismatic ones are
-slides that the fit describes as a tight turn, up to 8,565° per meter, which is a question of which
-kind of joint the motion is rather than of its axis.
-
-The error by object, as a median and the largest:
-
-| Object | Kind | Motions | Direction, median | Largest |
-| --- | --- | --- | --- | --- |
-| ikea | revolute | 14 | 0.41° | 4.2° |
-| treasurebox | revolute | 26 | 0.57° | 2.0° |
-| cardboardbox | revolute | 24 | 0.72° | 2.1° |
-| globe | revolute | 25 | 0.75° | 4.3° |
-| microwave | revolute | 24 | 1.21° | 7.5° |
-| rubikscube | revolute | 26 | 1.24° | 5.0° |
-| laptop | revolute | 24 | 1.30° | 4.8° |
-| tripod | revolute | 18 | 1.48° | 7.7° |
-| book | revolute | 20 | 1.99° | 5.0° |
-| pliers | revolute | 25 | 3.45° | 12.7° |
-| foldingrule | revolute | 49 | 3.82° | 77.2° |
-| tripod | prismatic | 9 | 0.70° | 2.4° |
-| clamp | prismatic | 24 | 0.88° | 5.3° |
-| ikeasmall | prismatic | 46 | 1.19° | 71.2° |
-| cabinet | prismatic | 47 | 2.17° | 78.6° |
-| ikea | prismatic | 12 | 2.84° | 34.1° |
-
-### Early estimates
-
-The fit of the observations up to a share of a motion's *excursion*, the farthest the joint has
-moved, shows how well the axis is known while the motion is still going on. The excursion is the
-fitted angle for a revolute joint and the distance the child's origin travelled for a prismatic one,
-each a running median over 25 observations, so that an outlier, which the fit may place whole
-revolutions away, does not count.
-
-| Share of the excursion | Revolute direction, median [90th percentile] | Prismatic direction |
+| Observations seen | Revolute, 288 motions of 11 objects | Prismatic, 147 motions of 5 objects |
 | --- | --- | --- |
-| 10 % | 10.8° [79.9°] | 17.0° [82.8°] |
-| 25 % | 4.2° [34.0°] | 4.4° [75.0°] |
-| 50 % | 2.5° [9.9°] | 2.6° [64.9°] |
-| all | 1.32° [5.06°] | 1.40° [3.75°] |
+| 10 % of the excursion | 1.79 cm [8.76 cm] | 2.71 cm [11.4 cm] |
+| 25 % | 0.87 cm [4.30 cm] | 2.22 cm [8.17 cm] |
+| 50 % | 0.54 cm [1.74 cm] | 1.02 cm [6.29 cm] |
+| all | 0.27 cm [0.71 cm] | 0.42 cm [1.17 cm] |
+
+The largest distance along the rest of the motion, median over the motions, is 5.41 cm, 2.50 cm and
+1.53 cm for revolute joints after 10 %, 25 % and 50 %, and 11.6 cm, 6.83 cm and 2.93 cm for
+prismatic ones. After 10 %, the median distance is more than 5 cm for 23 % of the revolute and 32 %
+of the prismatic motions; after 50 %, for 5 % and 16 %.
+
+By object, the median distance after 10 % over the object's motions and the largest of them, and
+the median for the fit of the whole motion:
+
+| Object | Kind | Motions | After 10 %, median | Largest | Whole motion |
+| --- | --- | --- | --- | --- | --- |
+| cardboardbox | revolute | 26 | 0.4 cm | 2.5 cm | 0.13 cm |
+| treasurebox | revolute | 26 | 0.8 cm | 3.5 cm | 0.16 cm |
+| ikea | revolute | 16 | 1.2 cm | 6.1 cm | 0.25 cm |
+| rubikscube | revolute | 27 | 1.3 cm | 12.6 cm | 0.18 cm |
+| tripod | revolute | 20 | 1.9 cm | 11.1 cm | 0.35 cm |
+| book | revolute | 25 | 2.2 cm | 8.9 cm | 0.44 cm |
+| globe | revolute | 25 | 2.4 cm | 10.2 cm | 0.43 cm |
+| pliers | revolute | 25 | 2.7 cm | 12.7 cm | 0.21 cm |
+| microwave | revolute | 25 | 3.1 cm | 8.4 cm | 0.46 cm |
+| laptop | revolute | 24 | 4.2 cm | 28.5 cm | 0.32 cm |
+| foldingrule | revolute | 49 | 5.7 cm | 30.9 cm | 0.30 cm |
+| ikeasmall | prismatic | 46 | 1.9 cm | 12.8 cm | 0.28 cm |
+| cabinet | prismatic | 47 | 2.4 cm | 18.6 cm | 0.53 cm |
+| ikea | prismatic | 16 | 2.5 cm | 16.8 cm | 0.56 cm |
+| tripod | prismatic | 12 | 4.1 cm | 9.4 cm | 0.21 cm |
+| clamp | prismatic | 26 | 9.2 cm | 20.3 cm | 0.52 cm |
 
 ### Time
 
-A fit took a median of 0.33 s and at most 15.5 s, for a motion of 5,631 observations, with six fits
+A fit of a whole motion took a median of 0.36 s and at most 21.4 s, for a motion of 5,631 observations, with six fits
 running at once on a 12-core machine.
-
-## How sure the fit is
-
-The [uncertainty of a fit](articulation_estimation.md) states a spread for each quantity a prior on the
-joint would state. The experiment compares each with the error against the reference, in the
-quantities across the reference's direction:
-- for a revolute joint, the direction (two numbers), the axis line next to the child (two) and the pitch;
-- for a prismatic joint, the direction the child's origin slides in (two).
-
-The reference's own spread, from the fits it combines, is added to the fit's. A calibrated spread holds
-68 % of the errors within one standard deviation, and its *normalized error*, the squared length of the
-errors in the metric of their covariance, has the median of a chi-squared distribution: 4.35 for five
-numbers, 1.39 for two.
-
-As the observations alone give it, the spread is far too small for both kinds, at every share of the
-excursion:
-
-| Share of the excursion | Revolute: within one spread | Normalized error, median | Prismatic: within one spread | Normalized error |
-| --- | --- | --- | --- | --- |
-| 10 % | 31 % | 241 | 33 % | 42 |
-| 25 % | 31 % | 168 | 33 % | 15 |
-| 50 % | 26 % | 148 | 38 % | 19 |
-| all | 27 % | 122 | 37 % | 16 |
-
-A real joint is not an exact screw: a hinge has play, and the markers sit differently between
-recordings. The `UncertaintyCalibration` of each kind therefore multiplies the spread by a factor,
-adds a floor that does not shrink with more observations, and weakens the correlations between the
-direction, the line and the pitch. Factor and floors are chosen so that 68 % of the errors lie within
-one spread for each share of the excursion and for each quarter of the predicted spreads; the shrinkage
-so that the median normalized error is consistent at each share. For revolute joints that drops the
-correlations altogether, though 0.9 does nearly as well.
-
-| | Factor | Direction floor | Line floor | Pitch floor | Shrinkage |
-| --- | --- | --- | --- | --- | --- |
-| Revolute | 7.7 | 0.83° | 1.3 mm | 0.23 mm/rad | 1.0 |
-| Prismatic | 12.4 | 0.36° | | | |
-
-Each object's errors, against the calibration fit to all other objects:
-
-| Share of the excursion | Revolute: within one spread | Normalized error, median | Within the 95 % bound | Prismatic: within one spread | Normalized error | Within the 95 % bound |
-| --- | --- | --- | --- | --- | --- | --- |
-| 10 % | 66 % | 4.88 | 68 % | 60 % | 3.49 | 53 % |
-| 25 % | 68 % | 4.77 | 72 % | 71 % | 1.07 | 74 % |
-| 50 % | 68 % | 4.83 | 80 % | 73 % | 1.16 | 80 % |
-| all | 73 % | 4.08 | 81 % | 77 % | 0.69 | 85 % |
-
-- **The tails are heavy.** Far fewer than 95 % of the errors lie within the 95 % bound, most of all early
-  in a motion: no spread that fits the typical error also covers the few gross misfits. An estimator
-  that combines the fit with a prior has to allow for a fit that is far off more often than a normal
-  distribution says.
-- **Prismatic fits early in a motion are too sure**, 60 % within one spread at a tenth of the
-  excursion, and too cautious at its end, 77 %. None of the ways of widening the spread below kept both
-  within ten points of 68 %.
 
 ## Running it
 
@@ -170,16 +113,8 @@ python -m experiments.articulation_estimation.runner \
 ```
 
 `--objects microwave cabinet` limits it to some objects. The results hold, for every joint motion,
-its errors against the reference, the noise estimated for it, and the fits of the observations up to
-10 %, 25 % and 50 % of its excursion, each also with the uncalibrated spreads of the fit and of the
-reference. The calibration is fit to the results, in about half a minute:
-
-```bash
-python -m experiments.articulation_estimation.calibration \
-    --results results.json --output calibration.json
-```
-
-It writes, for each kind of joint, the calibration fit to all objects and the table above.
+how well the fit of the whole motion predicts its handle, the noise estimated for it, and the fits of the observations up to
+10 %, 25 % and 50 % of its excursion.
 
 ## Other estimators measured
 
@@ -216,50 +151,17 @@ to the same cost as `least_squares`, and the fifth to 1.1 % above it.
 
 The fit goes on with the lowest start for at most a number of steps, whether or not it has converged.
 A long motion that a screw explains poorly, such as the second joint of the folding rule, can need
-hundreds. All 413 motions, with six fits running at once on a 12-core machine:
+hundreds. All 435 motions, with six fits running at once on a 12-core machine:
 
-| Step limit | Revolute direction, median [90th percentile] | Axis distance | Prismatic direction | Prismatic direction at 10 % | Time per fit, median and largest |
-| --- | --- | --- | --- | --- | --- |
-| 100 | 1.31° [5.18°] | 2.26 mm [10.4 mm] | 1.41° [3.77°] | 18.9° | 0.38 s, 4.8 s |
-| 1,000 (the fit above) | 1.32° [5.06°] | 2.15 mm [11.1 mm] | 1.40° [3.75°] | 17.0° | 0.33 s, 15.5 s |
-| 10,000 | 1.32° [5.06°] | 2.15 mm [11.1 mm] | 1.38° [3.75°] | 17.0° | 0.34 s, 61.1 s |
+| Step limit | Revolute, all [after 10 %] | Prismatic, all [after 10 %] | Time per fit, median and largest |
+| --- | --- | --- | --- |
+| 100 | 0.27 cm [1.80 cm] | 0.41 cm [2.71 cm] | 0.38 s, 4.2 s |
+| 1,000 (the fit above) | 0.27 cm [1.79 cm] | 0.42 cm [2.71 cm] | 0.36 s, 21.4 s |
+| 10,000 | 0.27 cm [1.79 cm] | 0.42 cm [2.71 cm] | 0.36 s, 66.5 s |
 
-From 100 to 1,000 steps, 38 motions change by more than 0.1°, 27 of them towards the reference: a
-book's hinge from 54.0° to 3.5° off, two recordings of the folding rule by about 16°, one closer and
-one farther, and the others by 0.1–2.4°. From 1,000 to 10,000 steps one motion changes by more than
-0.1°, by 0.9°.
-
-### The spread of a fit
-
-Ways of widening the spread the observations give, for the revolute joints, each fit to the other
-objects so that 68 % of the errors lie within one spread at each share of the excursion:
-
-| Widening | Within one spread at 10 / 25 / 50 % / all |
-| --- | --- |
-| A constant factor, 137 | 82 / 75 / 68 / 53 % |
-| The correlation time from the errors' correlation at lag one, times 9.6 | 73 / 70 / 67 / 63 % |
-| The correlation time summed over lags as Sokal's window does, times 6.1 | 72 / 69 / 66 / 68 % |
-| The correlation time at lag one, times 7.6, with floors | 69 / 68 / 67 / 70 % |
-
-- **Correlation in time.** The errors of a fit are correlated over many consecutive observations, so
-  the spread grows with the correlation time. Estimated from a fit's own errors, it comes out short of
-  the noise's: for simulated errors each correlated with the one before by 0.9, a correlation time of
-  19, a fit's errors gave 16.5 at lag one and 11.2 summed. The calibration's factor makes up for it.
-  The Newey–West estimator, which sums the products of the errors' gradients up to a lag, grew with
-  that lag on simulated motions even with independent errors, whose gradients sum to zero at the fit.
-- **Few observations.** On simulated motions of a door with independent errors, the spread was too
-  small for short motions: a mean normalized error of 14.9 for 15 observations, 8.0 for 30 and 5.1
-  for 400, against 5. Multiplying by $n / (n - 10)$ made it 4.95, 5.34 and 4.96.
-- **Fitting to the likelihood.** Choosing factor and floor by the likelihood of a normal distribution
-  instead put the median normalized error of the full revolute fits at 0.9–2.4, against 4.35: the few
-  gross misfits made every spread wide. A heavy-tailed Student-t likelihood put it at 5.1–8.6.
-- **A power of the predicted spread**, a standard deviation of $a\,\sigma^\beta$, gave $\beta$ of
-  0.94–0.98 for revolute joints, no better than a factor. For prismatic ones it gave 0.72, with 54 %
-  of the errors within one spread at a tenth of the excursion.
-- **Without the shrinkage** the median normalized error of the revolute fits was 22.6, 10.8, 7.6 and
-  4.5 at 10 %, 25 %, 50 % and all of the excursion, while each error alone lay within its spread as
-  often as with it: early in a motion the fit predicts the direction, the line and the pitch to err
-  together far more than they do.
+From 100 to 1,000 steps, the fit of the whole motion predicts its handle more than 1 mm better on
+four motions, by up to 0.94 cm on a drawer of the ikea object, and more than 1 mm worse on two, by
+up to 0.38 cm on the cabinet. From 1,000 to 10,000 steps no motion changes by more than 1 mm.
 
 ### Loss functions
 
@@ -269,7 +171,8 @@ median of 18.6° off (39.5° at most), against 0.23° for `soft_l1`.
 ### Estimators that follow the motion
 
 Estimators that update with each new observation, on the same recordings cut to their first 3,000
-observations, against references from the other recordings' fits. The direction error of revolute
+observations. These were measured before the handle measure, against a reference axis for each
+joint made from the fits of the other recordings of the same object, joint and day. The direction error of revolute
 joints, median [90th percentile], over 271 motions:
 
 | Estimator | 10 % | 25 % | 50 % | all | Time per update |

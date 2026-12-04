@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
+import trimesh
 import yaml
 from scipy.spatial.transform import Rotation
 from typing_extensions import Self
@@ -99,6 +100,38 @@ class PoseField(StrEnum):
     ORIENTATION_W = "orientation.w"
 
 
+class ModelConfigurationKey(StrEnum):
+    """
+    The entries of a model configuration file that the experiment reads.
+    """
+
+    JOINTS = "joints"
+    LINK_IDENTIFIERS = "link_ids"
+    LINK_NAME_PREFIX = "link_name_prefix"
+    MESHES = "meshes"
+    MESH_POSES = "mesh_poses"
+
+
+class JointKey(StrEnum):
+    """
+    The entries of a joint in a model configuration file.
+    """
+
+    PARENT_MARKER_SET = "rb1_id"
+    CHILD_MARKER_SET = "rb2_id"
+    KIND = "type"
+
+
+class MeshOriginPattern(StrEnum):
+    """
+    The patterns that read a mesh's pose from the URDF origin element a model
+    configuration file gives it.
+    """
+
+    TRANSLATION = r"xyz='([^']*)'"
+    ROTATION = r"rpy='([^']*)'"
+
+
 class InteractionIndexColumn(StrEnum):
     """
     The columns of the interaction index that the experiment reads.
@@ -110,6 +143,64 @@ class InteractionIndexColumn(StrEnum):
 
 
 # %% object models
+
+
+@dataclass(kw_only=True)
+class PartMesh:
+    """
+    The mesh of an object's part and its pose relative to the part's marker set.
+    """
+
+    path: Path
+    """
+    The mesh file.
+    """
+
+    marker_T_mesh: npt.NDArray[np.float64]
+    """
+    The mesh's pose in the frame of the part's marker set.
+    """
+
+    @classmethod
+    def from_origin(cls, *, path: Path, origin: str) -> Self:
+        """
+        :param origin: A URDF origin element, with the translation and the roll, pitch
+            and yaw of the mesh.
+        """
+        marker_T_mesh = np.eye(4)
+        marker_T_mesh[:3, :3] = Rotation.from_euler(
+            "xyz",
+            [
+                float(value)
+                for value in re.search(MeshOriginPattern.ROTATION, origin)
+                .group(1)
+                .split()
+            ],
+        ).as_matrix()
+        marker_T_mesh[:3, 3] = [
+            float(value)
+            for value in re.search(MeshOriginPattern.TRANSLATION, origin)
+            .group(1)
+            .split()
+        ]
+        return cls(path=path, marker_T_mesh=marker_T_mesh)
+
+    @classproperty
+    def sampling_seed(cls) -> int:
+        """
+        The seed of :meth:`surface_points`, so that the same points are drawn each time.
+        """
+        return 0
+
+    def surface_points(self, *, count: int) -> npt.NDArray[np.float64]:
+        """
+        :return: ``count`` points drawn uniformly from the mesh's surface, in the frame of
+            the part's marker set, shape (count, 3).
+        """
+        points, _ = trimesh.sample.sample_surface(
+            trimesh.load(self.path, force="mesh"), count, seed=self.sampling_seed
+        )
+        return points @ self.marker_T_mesh[:3, :3].T + self.marker_T_mesh[:3, 3]
 
 
 @dataclass(kw_only=True)
@@ -133,16 +224,23 @@ class ObjectJoint:
     The kind of joint the model gives it.
     """
 
+    child_mesh: PartMesh
+    """
+    The mesh of the child part.
+    """
+
     @classmethod
-    def from_json(cls, *, data: dict[str, object]) -> Self:
+    def from_json(cls, *, data: dict[str, object], child_mesh: PartMesh) -> Self:
         """
         :param data: A joint as an object model's ``joints`` list holds it.
+        :param child_mesh: The mesh of the child part.
         :return: The joint.
         """
         return cls(
-            parent_marker_set=int(data["rb1_id"]),
-            child_marker_set=int(data["rb2_id"]),
-            kind=JointKind(data["type"]),
+            parent_marker_set=int(data[JointKey.PARENT_MARKER_SET]),
+            child_marker_set=int(data[JointKey.CHILD_MARKER_SET]),
+            kind=JointKind(data[JointKey.KIND]),
+            child_mesh=child_mesh,
         )
 
 
@@ -158,13 +256,35 @@ class ObjectModel:
     """
 
     @classmethod
-    def from_json(cls, *, data: dict[str, object]) -> Self:
+    def from_json(cls, *, data: dict[str, object], models_directory: Path) -> Self:
         """
         :param data: The contents of a model configuration file.
+        :param models_directory: The directory its mesh paths are relative to.
         :return: The model.
         """
+        links = {
+            int(marker_set): f"{data[ModelConfigurationKey.LINK_NAME_PREFIX]}{link}"
+            for marker_set, link in data[ModelConfigurationKey.LINK_IDENTIFIERS].items()
+        }
+
+        def mesh_of(marker_set: int) -> PartMesh:
+            """
+            :return: The mesh of the part that carries the marker set.
+            """
+            link = links[marker_set]
+            return PartMesh.from_origin(
+                path=models_directory / data[ModelConfigurationKey.MESHES][link],
+                origin=data[ModelConfigurationKey.MESH_POSES][link],
+            )
+
         return cls(
-            joints=[ObjectJoint.from_json(data=joint) for joint in data["joints"]]
+            joints=[
+                ObjectJoint.from_json(
+                    data=joint,
+                    child_mesh=mesh_of(int(joint[JointKey.CHILD_MARKER_SET])),
+                )
+                for joint in data[ModelConfigurationKey.JOINTS]
+            ]
         )
 
 
@@ -433,7 +553,10 @@ class RBODataset:
             ).glob(RecordFileTemplate.MODEL_CONFIGURATION_FILES)
         )
         with configuration.open() as file:
-            return ObjectModel.from_json(data=yaml.safe_load(file)).joints
+            return ObjectModel.from_json(
+                data=yaml.safe_load(file),
+                models_directory=self.directory / DatasetDirectory.MODELS,
+            ).joints
 
     def joint_motions(self, *, interaction: Interaction) -> list[JointMotion]:
         """
