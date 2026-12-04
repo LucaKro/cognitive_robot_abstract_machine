@@ -1,0 +1,10 @@
+<mujoco model="articulated_part">
+  <option timestep="$timestep" gravity="0 0 -9.81"/>
+  <worldbody>
+    <body name="part" pos="0 0 0" euler="$part_euler">
+      <joint name="joint" type="$joint_type" axis="$joint_axis" damping="$damping"
+             frictionloss="$dry_friction" stiffness="$stiffness" springref="0" armature="0"/>
+      <geom type="box" size="$half_size" pos="$geom_offset 0 0" mass="$mass"/>
+    </body>
+  </worldbody>
+</mujoco>
