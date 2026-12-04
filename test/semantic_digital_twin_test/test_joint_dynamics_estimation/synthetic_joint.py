@@ -45,7 +45,8 @@ class SyntheticMeasurements:
 class SyntheticJoint:
     """
     Moves a joint along ``q(t) = amplitude (sin(w t) + 0.4 sin(2.3 w t))``, which
-    reverses several times, and computes the generalized force from :attr:`law` and
+    reverses several times, faded in from rest over :attr:`fade_in_duration` as a robot's
+    pull starts, and computes the generalized force from :attr:`law` and
     :attr:`parameters`.
     """
 
@@ -67,6 +68,11 @@ class SyntheticJoint:
     angular_frequency: float = 1.5
     """
     The base angular frequency of the motion, in radians per second.
+    """
+
+    fade_in_duration: float = 1.0
+    """
+    How long the motion takes to fade in from rest, in seconds.
     """
 
     def measure(
@@ -92,9 +98,25 @@ class SyntheticJoint:
         phases = np.stack([frequency * times, 2.3 * frequency * times])
         weights = np.array([1.0, 0.4]) * self.amplitude
         rates = np.array([frequency, 2.3 * frequency])
-        positions = weights @ np.sin(phases)
-        velocities = (weights * rates) @ np.cos(phases)
-        accelerations = -(weights * rates**2) @ np.sin(phases)
+        waves = weights @ np.sin(phases)
+        wave_rates = (weights * rates) @ np.cos(phases)
+        wave_accelerations = -(weights * rates**2) @ np.sin(phases)
+        progress = np.clip(times / self.fade_in_duration, 0.0, 1.0)
+        fading = progress * progress * (3.0 - 2.0 * progress)
+        fading_in = progress < 1.0
+        fading_rate = np.where(
+            fading_in, 6.0 * progress * (1.0 - progress) / self.fade_in_duration, 0.0
+        )
+        fading_acceleration = np.where(
+            fading_in, (6.0 - 12.0 * progress) / self.fade_in_duration**2, 0.0
+        )
+        positions = fading * waves
+        velocities = fading_rate * waves + fading * wave_rates
+        accelerations = (
+            fading_acceleration * waves
+            + 2.0 * fading_rate * wave_rates
+            + fading * wave_accelerations
+        )
         derivatives = [positions, velocities, accelerations]
         columns = [
             derivatives[term.derivative_order]
