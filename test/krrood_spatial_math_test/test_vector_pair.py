@@ -15,9 +15,10 @@ from krrood_spatial_math.spatial_types import (
     Twist,
     Vector3Dimensional,
     VectorPair,
+    Wrench,
 )
 
-VECTOR_PAIR_TYPES = [Displacement, Twist, ScrewAxis]
+VECTOR_PAIR_TYPES = [Displacement, Twist, ScrewAxis, Wrench]
 
 # %% the vectors of a pair
 
@@ -63,7 +64,8 @@ def test_a_vector_pair_refuses_parts_given_in_different_frames(
     vector_pair_type: type[VectorPair], table_frame, camera_frame
 ):
     """
-    Both parts are along the axes of one frame, so parts of different frames are refused.
+    Both parts are along the axes of one frame, so parts of different frames are
+    refused.
     """
     with pytest.raises(ReferenceFrameMismatchError):
         vector_pair_type.from_parts(
