@@ -36,6 +36,7 @@ parts:
   chapters:
     - file: kinematic_world
     - file: semantic_annotations
+    - file: formal_ontology
     - file: world_reasoner
     - file: world_synchronization
     - file: style_guide
