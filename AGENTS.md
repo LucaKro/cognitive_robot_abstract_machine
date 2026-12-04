@@ -183,6 +183,7 @@
 - Use `from __future__ import annotations` instead of wrapping types in strings (checked by `krrood check`)
 - When each class in a family declares the type it handles, carry that type as a bound generic parameter, not a `ClassVar`, so it is part of the signature and cannot disagree with a separate attribute: bind it in each member (`class MemberOfFamily(Family[ConcreteType])`)
 - Generic classes inherit `Generic` and then `krrood.patterns.subclass_safe_generic.SubClassSafeGeneric`, which narrows field types when a subclass binds a parameter. Read a bound type with `get_type_of_generic_parameter`, never via `__orig_bases__`. Such classes cannot be frozen dataclasses
+- Bind only the most specific type a generic class depends on, and derive the parameters that type already fixes as `DerivedGenericParameter`s: a point type binds its vector type and reads the frame and the coordinate type from it, so no class names one fact twice
 
 # Version control
 <!-- from VersionControlRules in krrood/development_tools/agents/shipped_rules/version_control.py -->
@@ -235,13 +236,11 @@
 
 # Semantic annotations
 <!-- from SemanticAnnotationsRules in agent_rules.py -->
-- Before adding or changing a semantic annotation, read `semantic_digital_twin/doc/semantic_annotation.md`
-- A semantic annotation is a typed view on entities of the world: its fields are the kinematic structure entities it gives meaning to, the annotations it is made of, and qualities of what it describes - never state some caller needs alongside it
-- The root of an annotation is the smallest part without which nothing is left to call by its name: a door's root is its door plane, never its handle. An annotation built on its root alone is valid, and every other part may be missing and added later
+- Follow the guide on designing semantic annotations, @semantic_digital_twin/doc/semantic_annotation.md
+- A semantic annotation is a typed view on entities of the world: its fields are the kinematic structure entities it gives meaning to, the annotations it is made of, and qualities of what it describes that no entity holds - never state some caller needs alongside it
+- Not every annotation has a root; one that inherits `HasRootKinematicStructureEntity` does. Its root is the smallest part without which nothing is left to call by its name: a door's root is its door plane, never its handle. Such an annotation built on its root alone is valid, and every other part may be missing and added later
 - An annotation holds only behaviour that follows from what it means. Sampling, planning, collision geometry or simulation helpers are classes of their own that take the annotation, even when only one annotation needs them
 - A method that needs one optional part belongs on that part's annotation, not on the whole
 - Add an annotation only for a meaning no existing annotation or mixin expresses - never as a new name for an existing one, nor as a place for one caller's code
 - A capability of an annotation, such as having a handle, is a `Has...` or `Is...` mixin from the first annotation that has it, never a field declared on that annotation alone. Each mixin stands for one capability
-- Keep the contracts of an annotation:
-  - its identity is its type and its root, or its type and its entities where it has no root; no annotation type overrides the `__hash__` or `__eq__` it inherits
-  - a subclass keeps every meaning of its base: a `Fridge` is a `Cabinet` everywhere a `Cabinet` is expected
+- The identity of an annotation is its type and its root, or its type and its entities where it has no root; no annotation type overrides the `__hash__` or `__eq__` it inherits
