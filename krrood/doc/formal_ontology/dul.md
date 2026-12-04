@@ -27,7 +27,8 @@ activities for robots, is based on it {cite:p}`bessler2021soma`.
    kind can stand wherever one of its broader kind is expected.
 
 Three relations pass here: membership in a collection, being a component, and relative
-location. Information objects and precedence pass too; {doc}`information` covers them.
+location. Information objects and precedence pass too, and so do descriptions and
+situations; {doc}`information` and {doc}`descriptions` cover them.
 
 ## Collections and membership
 
@@ -170,4 +171,3 @@ cup.locations
 | *hasPart*, *hasProperPart*, *hasParticipant*, *hasQuality*, *hasRegion* | DOLCE's parthood, participation, quality inherence and quale already cover them |
 | *hasConstituent* | Not DOLCE's constitution: DUL defines it by a "layering of the world", such as tissue and cells, which krrood does not model |
 | *overlaps*, *hasCommonBoundary*, *nearTo*, *farFrom*, *coparticipatesWith* | Symmetric: a field on one side would state what holds for both, and nothing keeps the other side consistent |
-| Descriptions and Situations (*Description*, *Situation*, *Concept*, *Role*, *classifies*, *satisfies*) | Not adopted yet: a pattern for reifying descriptions and the situations they describe; DUL's *expresses* waits for it |

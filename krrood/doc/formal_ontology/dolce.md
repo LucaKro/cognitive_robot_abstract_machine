@@ -84,9 +84,12 @@ example from D18's Table 1.
 | {py:class}`~krrood.formal_ontology.basic_category.PhysicalRegion` | PR | 80 kg |
 | {py:class}`~krrood.formal_ontology.basic_category.SpaceRegion` | S | |
 | {py:class}`~krrood.formal_ontology.basic_category.AbstractRegion` | AR | the value of 1 Euro |
+| {py:class}`~krrood.formal_ontology.basic_category.Situation` | (DOLCE-Lite-Plus) | the execution of a plan |
 
 D18 lists facts and sets beside regions as abstract entities, but calls them "only
-indicative", so the module leaves them out.
+indicative", so the module leaves them out. Situations come from DOLCE-Lite-Plus, which adds
+them as a fifth category disjoint from the other four (D18, Appendix C);
+{doc}`descriptions` covers them.
 
 A domain class says what kind of entity its instances are by inheriting the most specific
 category that fits:
