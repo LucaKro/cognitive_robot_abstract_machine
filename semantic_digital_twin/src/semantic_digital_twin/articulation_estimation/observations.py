@@ -13,7 +13,9 @@ from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
 from krrood.patterns.classproperty import classproperty
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.articulation_estimation.exceptions import (
     NotHomogeneousTransformationError,
     TooFewObservationsError,
@@ -72,7 +74,7 @@ class PoseObservations:
 
     @classmethod
     def from_transformations(
-        cls, *, transformations: list[HomogeneousTransformationMatrix]
+        cls, *, transformations: list[HomogeneousTransformationMatrix3Dimensional]
     ) -> Self:
         """
         :param transformations: The observed poses of the child relative to its parent.

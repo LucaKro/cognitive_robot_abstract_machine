@@ -38,7 +38,7 @@ import plotly.graph_objects as go
 from IPython.display import HTML
 from scipy.spatial.transform import Rotation
 
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Vector3
+from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix3Dimensional, Vector3Dimensional
 from semantic_digital_twin.articulation_estimation.fits import (
     ScrewMotionFit,
     ScrewMotionParameters,
@@ -57,14 +57,14 @@ def observed_poses(
     *,
     screw_axis,
     positions: np.ndarray,
-    parent_T_connection: HomogeneousTransformationMatrix,
-    connection_T_child: HomogeneousTransformationMatrix,
+    parent_T_connection: HomogeneousTransformationMatrix3Dimensional,
+    connection_T_child: HomogeneousTransformationMatrix3Dimensional,
     noise: ObservationNoise,
     seed: int,
 ) -> np.ndarray:
     world = World()
-    parent = Body(name=PrefixedName("parent"))
-    child = Body(name=PrefixedName("child"))
+    parent = Body(name=PrefixedName(name="parent"))
+    child = Body(name=PrefixedName(name="child"))
     with world.modify_world():
         connection = ScrewAxisConnection.create_with_dofs(
             world=world,
@@ -74,7 +74,7 @@ def observed_poses(
             connection_T_child_expression=connection_T_child,
             screw_axis=screw_axis,
         )
-        world.add_connection(connection)
+        world.add_connection(connection=connection)
     poses = []
     for position in positions:
         connection.position = position
@@ -99,10 +99,10 @@ tracker_noise = ObservationNoise(
     position_standard_deviation=0.001, orientation_standard_deviation=0.005
 )
 door_poses = observed_poses(
-    screw_axis=ScrewAxisConnection.create_revolute_screw_axis(axis=Vector3.Z()),
+    screw_axis=ScrewAxisConnection.create_revolute_screw_axis(axis=Vector3Dimensional.Z()),
     positions=np.linspace(0.0, np.radians(70), 15),
-    parent_T_connection=HomogeneousTransformationMatrix.from_xyz_rpy(x=0.3, y=-0.4, z=0.9),
-    connection_T_child=HomogeneousTransformationMatrix.from_xyz_rpy(x=0.4, y=0.02),
+    parent_T_connection=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.3, y=-0.4, z=0.9),
+    connection_T_child=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.4, y=0.02),
     noise=tracker_noise,
     seed=0,
 )
@@ -214,20 +214,20 @@ turns of a 4 millimeter thread:
 :tags: [hide-input]
 
 drawer_poses = observed_poses(
-    screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(axis=Vector3.X()),
+    screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(axis=Vector3Dimensional.X()),
     positions=np.linspace(0.0, 0.4, 15),
-    parent_T_connection=HomogeneousTransformationMatrix.from_xyz_rpy(x=0.3, z=0.7),
-    connection_T_child=HomogeneousTransformationMatrix(),
+    parent_T_connection=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.3, z=0.7),
+    connection_T_child=HomogeneousTransformationMatrix3Dimensional(),
     noise=tracker_noise,
     seed=1,
 )
 lid_poses = observed_poses(
     screw_axis=ScrewAxisConnection.create_helical_screw_axis(
-        axis=Vector3.Z(), pitch=0.004
+        axis=Vector3Dimensional.Z(), pitch=0.004
     ),
     positions=np.linspace(0.0, 3 * np.pi, 15),
-    parent_T_connection=HomogeneousTransformationMatrix.from_xyz_rpy(z=0.12),
-    connection_T_child=HomogeneousTransformationMatrix.from_xyz_rpy(x=0.03),
+    parent_T_connection=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=0.12),
+    connection_T_child=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.03),
     noise=tracker_noise,
     seed=2,
 )
@@ -345,13 +345,13 @@ connection's degree of freedom in the given world, and the connection is then ad
 
 ```{code-cell} ipython3
 cabinet_world = World()
-cabinet = Body(name=PrefixedName("cabinet"))
-door = Body(name=PrefixedName("door"))
+cabinet = Body(name=PrefixedName(name="cabinet"))
+door = Body(name=PrefixedName(name="door"))
 with cabinet_world.modify_world():
     door_connection = door_fit.create_connection(
         world=cabinet_world, parent=cabinet, child=door
     )
-    cabinet_world.add_connection(door_connection)
+    cabinet_world.add_connection(connection=door_connection)
 
 door_connection.position = door_fit.positions[-1]
 print(cabinet_world.compute_forward_kinematics_np(root=cabinet, tip=door).round(3))
@@ -359,11 +359,19 @@ print(cabinet_world.compute_forward_kinematics_np(root=cabinet, tip=door).round(
 
 At each fitted position, the connection puts the child where the fit predicts it for that observation.
 
-A screw axis connection needs its axis to pass through the origin of its connection frame. The
-connection frame therefore sits at the point of the screw axis closest to the parent's origin, along
-the parent's axes, and the connection's screw axis is the fitted one, moved there. For a child that
-does not turn, that point is the parent's origin. The observations leave the frame's orientation open,
-since turning the frame about the axis does not change the motion, so this placement is a choice.
+The connection frame is the parent's, and the connection's screw axis is the fitted one as it is: a
+screw axis connection may have its axis anywhere in its frame. Parsed joints have their frame on the
+axis instead, and `move_connection_frame_onto_axis` moves it there, to the point of the axis closest
+to the frame's origin, without changing how the child moves:
+
+```{code-cell} ipython3
+door_connection = door_connection.move_connection_frame_onto_axis()
+print(door_connection.parent_T_connection_expression.to_np().round(3))
+print(cabinet_world.compute_forward_kinematics_np(root=cabinet, tip=door).round(3))
+```
+
+The observations leave the frame's orientation open, since turning the frame about the axis does not
+change the motion, so the parent's orientation is a choice.
 
 The positions the fit observed are not limits of the connection: the door may well open further than it
 was seen to.
