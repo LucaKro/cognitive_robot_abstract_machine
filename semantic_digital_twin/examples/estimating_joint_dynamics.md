@@ -58,6 +58,13 @@ generalized force and every other term are filtered by $H$. Since the law is lin
 obey the same law with the same weights, the classic state-variable filter of continuous-time
 identification {cite:p}`young1981parameter`. All filters are discretized bilinearly, so the relation also
 holds after discretization; a simpler forward-Euler discretization biased the inertia by several percent.
+Each filter starts as if its signal had been constant at its first sample, so a joint that does not start
+at position zero, or a force already applied at the first sample, causes no transient.
+
+```{note}
+Start taking in measurements while the joint still rests. A joint that is already moving at the first
+sample gives the filters a jump in velocity, which biases the estimate of a short motion.
+```
 
 ## Standstill and reversals
 
@@ -69,10 +76,18 @@ time constants after, until the filters have forgotten it.
 ## Uncertainty
 
 The prior over the weights is given per term in physical units (`prior_mean`,
-`prior_standard_deviation`) and does not scale with the noise. The noise variance is estimated from the
-residuals. Filtered residuals are correlated over the filter's time scale, so
-`parameter_standard_deviations` uses the Newey–West estimator {cite:p}`newey1987simple`, which allows for
-residuals correlated over `correlation_time`.
+`prior_standard_deviation`) and does not scale with the noise. The estimator is told the noise of its
+sensors as a `MeasurementNoise`: the standard deviations of the generalized force and of the position,
+a property of the sensors measured once rather than guessed during a motion.
+
+Filtering correlates the residuals over time, and the two noises differently. Force noise passes through
+$H$ and stays correlated over the filter's time scale; position noise passes through $sH$ and $s^2H$,
+weighted by the damping and the inertia, and is nearly uncorrelated at the spacing of the kept
+measurements. Both filters are the estimator's own, so `parameter_standard_deviations` computes the
+residuals' correlation exactly from the filters' impulse responses and the sensors' noise, and uses it
+for the covariance of the weights. The size of the residuals is estimated from the residuals themselves,
+with the degrees of freedom that correlation leaves. Estimating the correlation from the residuals instead
+proved unreliable: they adapt to the fit, so their correlation comes out too short.
 
 ```{note}
 These standard deviations cover noise, not a law that does not fit the joint. Where the real joint
@@ -98,12 +113,14 @@ gripper that slips moves without the joint.
 
 The joint below follows the law of a door exactly: inertia 3.2 kg m², damping 0.8 N m s, dry friction
 0.6 N m and a spring of 1.5 N m per radian. It is moved back and forth for 20 seconds and measured at
-500 Hz with noise on the torque and the angle.
+500 Hz with noise on the torque and the angle. Its motion fades in from rest over the first second, as a
+robot's pull starts.
 
 ```{code-cell} ipython3
 import numpy as np
 
 from semantic_digital_twin.joint_dynamics_estimation.estimator import OnlineResistanceEstimator
+from semantic_digital_twin.joint_dynamics_estimation.measurement_noise import MeasurementNoise
 from semantic_digital_twin.joint_dynamics_estimation.resistance_law import (
     DampingTerm,
     DryFrictionTerm,
@@ -117,16 +134,29 @@ true_weights = np.array([3.2, 0.8, 0.6, 1.5])
 
 sampling_period = 0.002
 times = np.arange(0.0, 20.0, sampling_period)
-angle = 0.4 * (np.sin(1.5 * times) + 0.4 * np.sin(3.45 * times))
-velocity = 0.4 * (1.5 * np.cos(1.5 * times) + 0.4 * 3.45 * np.cos(3.45 * times))
-acceleration = -0.4 * (1.5**2 * np.sin(1.5 * times) + 0.4 * 3.45**2 * np.sin(3.45 * times))
+wave = 0.4 * (np.sin(1.5 * times) + 0.4 * np.sin(3.45 * times))
+wave_rate = 0.4 * (1.5 * np.cos(1.5 * times) + 0.4 * 3.45 * np.cos(3.45 * times))
+wave_acceleration = -0.4 * (1.5**2 * np.sin(1.5 * times) + 0.4 * 3.45**2 * np.sin(3.45 * times))
+progress = np.clip(times, 0.0, 1.0)
+fading = progress**2 * (3 - 2 * progress)
+fading_rate = np.where(progress < 1, 6 * progress * (1 - progress), 0.0)
+fading_acceleration = np.where(progress < 1, 6 - 12 * progress, 0.0)
+angle = fading * wave
+velocity = fading_rate * wave + fading * wave_rate
+acceleration = fading_acceleration * wave + 2 * fading_rate * wave_rate + fading * wave_acceleration
 torque = np.stack([acceleration, velocity, np.sign(velocity), angle], axis=1) @ true_weights
 
 random = np.random.default_rng(0)
 measured_angle = angle + random.normal(0.0, 1e-4, len(times))
 measured_torque = torque + random.normal(0.0, 0.3, len(times))
 
-estimator = OnlineResistanceEstimator(law=law, sampling_period=sampling_period)
+estimator = OnlineResistanceEstimator(
+    law=law,
+    sampling_period=sampling_period,
+    measurement_noise=MeasurementNoise(
+        generalized_force_standard_deviation=0.3, position_standard_deviation=1e-4
+    ),
+)
 for time, position, generalized_force in zip(times, measured_angle, measured_torque):
     estimator.take_in_measurement(time=time, position=position, generalized_force=generalized_force)
 

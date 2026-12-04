@@ -12,6 +12,9 @@ import numpy as np
 
 from krrood.patterns.classproperty import classproperty
 
+from semantic_digital_twin.joint_dynamics_estimation.measurement_noise import (
+    ResidualCorrelation,
+)
 from semantic_digital_twin.joint_dynamics_estimation.resistance_law import (
     ResistanceLaw,
 )
@@ -39,6 +42,11 @@ class ResistanceBelief:
     """
     The smallest noise variance assumed, so a perfect fit does not claim infinite
     certainty; in squared units of generalized force.
+    """
+
+    times: list[float] = field(default_factory=list, init=False)
+    """
+    When each measurement taken in was made, in seconds.
     """
 
     regressor_rows: list[np.ndarray] = field(default_factory=list, init=False)
@@ -83,14 +91,20 @@ class ResistanceBelief:
         return np.diag(1.0 / self.law.prior_standard_deviations**2)
 
     def take_in(
-        self, *, regressors: np.ndarray, generalized_forces: np.ndarray
+        self,
+        *,
+        times: np.ndarray,
+        regressors: np.ndarray,
+        generalized_forces: np.ndarray,
     ) -> None:
         """
         Updates the distribution with new measurements.
 
+        :param times: When each measurement was made, in seconds.
         :param regressors: One filtered regressor row per measurement, shaped (n, p).
         :param generalized_forces: The filtered generalized force of each measurement.
         """
+        self.times.extend(times)
         self.regressor_rows.extend(regressors)
         self.generalized_forces.extend(generalized_forces)
         self._gram_matrix += regressors.T @ regressors
@@ -137,26 +151,47 @@ class ResistanceBelief:
         """
         return np.linalg.inv(self.precision)
 
-    def correlation_robust_covariance(self, *, lag_count: int) -> np.ndarray:
+    def correlated_noise_covariance(
+        self, *, residual_correlation: ResidualCorrelation
+    ) -> np.ndarray:
         """
-        The covariance of the parameters with residuals that are correlated over up to
-        ``lag_count`` measurements, as filtered measurements are, by the Newey–West
-        estimator with the prior as pseudo-measurements.
+        The covariance of the parameters with residuals correlated over time as
+        ``residual_correlation`` states, with the prior as pseudo-measurements and the
+        noise variance estimated from the residuals for that correlation.
 
-        :param lag_count: How many measurements apart residuals may still be correlated.
+        :param residual_correlation: How strongly two residuals are correlated by how
+            far apart they were measured.
         :return: The covariance, in the order of :attr:`law`'s terms; the prior
             covariance before any measurement.
         """
         if not self.regressor_rows:
             return self.covariance
         regressors = np.array(self.regressor_rows)
+        times = np.array(self.times)
         residuals = np.array(self.generalized_forces) - regressors @ self.mean
-        scores = residuals[:, None] * regressors
-        long_run_variance = scores.T @ scores
-        for lag in range(1, lag_count + 1):
-            weight = 1.0 - lag / (lag_count + 1)
-            lagged = scores[lag:].T @ scores[:-lag]
-            long_run_variance += weight * (lagged + lagged.T)
+        correlated_gram = regressors.T @ regressors
+        for offset in range(1, len(times)):
+            correlations = residual_correlation.correlations(
+                time_differences=times[offset:] - times[:-offset]
+            )
+            if not np.any(correlations):
+                break
+            cross = (regressors[offset:] * correlations[:, None]).T @ regressors[
+                :-offset
+            ]
+            correlated_gram += cross + cross.T
         information = self.prior_precision * self.noise_variance + self._gram_matrix
         information_inverse = np.linalg.inv(information)
-        return information_inverse @ long_run_variance @ information_inverse
+        effective_degrees_of_freedom = len(residuals) - np.trace(
+            information_inverse @ correlated_gram
+        )
+        residual_variance = max(
+            float(residuals @ residuals) / max(effective_degrees_of_freedom, 1.0),
+            self.noise_variance_floor,
+        )
+        return (
+            residual_variance
+            * information_inverse
+            @ correlated_gram
+            @ information_inverse
+        )

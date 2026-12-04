@@ -25,13 +25,13 @@ def summary_table(*, results: ExperimentResults) -> str:
     """
     :param results: The results of a run.
     :return: A Markdown table with, per kind of part, the median relative errors and
-        the coverage of the stated and the widened standard deviations.
+        how often the stated standard deviations cover the errors.
     """
     names = ", ".join(parameter.value for parameter in ComparedParameter)
     rows = [
-        f"| Part | Parts | Median relative error ({names}) | 68 % coverage, stated "
-        f"| 68 % coverage, widened | 95 % coverage, widened |",
-        "|---|---|---|---|---|---|",
+        f"| Part | Parts | Median relative error ({names}) | 68 % coverage "
+        f"| 95 % coverage |",
+        "|---|---|---|---|---|",
     ]
     for summary in results.summaries:
         rows.append(
@@ -40,17 +40,10 @@ def summary_table(*, results: ExperimentResults) -> str:
             + " | "
             + " | ".join(
                 ", ".join(f"{share:.2f}" for share in shares)
-                for shares in [
-                    summary.coverage_68,
-                    summary.widened_coverage_68,
-                    summary.widened_coverage_95,
-                ]
+                for shares in [summary.coverage_68, summary.coverage_95]
             )
             + " |"
         )
-    factors = ", ".join(f"{factor:.2f}" for factor in results.widening.factors)
-    rows.append("")
-    rows.append(f"Widening factors ({names}): {factors}")
     return "\n".join(rows)
 
 

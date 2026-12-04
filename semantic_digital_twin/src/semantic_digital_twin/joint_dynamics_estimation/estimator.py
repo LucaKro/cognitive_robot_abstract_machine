@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from krrood.patterns.classproperty import classproperty
+
 from semantic_digital_twin.joint_dynamics_estimation.belief import ResistanceBelief
 from semantic_digital_twin.joint_dynamics_estimation.exceptions import (
     IrregularSamplingError,
@@ -18,6 +20,9 @@ from semantic_digital_twin.joint_dynamics_estimation.exceptions import (
 )
 from semantic_digital_twin.joint_dynamics_estimation.filtering import (
     StateVariableFilter,
+)
+from semantic_digital_twin.joint_dynamics_estimation.measurement_noise import (
+    MeasurementNoise,
 )
 from semantic_digital_twin.joint_dynamics_estimation.resistance_law import (
     MotionDirection,
@@ -37,6 +42,10 @@ class OnlineResistanceEstimator:
     Measurements are left out while the joint is at standstill or reverses, and for
     :attr:`settling_bandwidth_multiples` filter time constants after, since dry friction
     then holds any force below its breakaway force and breaks the law.
+
+    .. note:: Start taking in measurements while the joint still rests. Started on a
+        joint that already moves, the filters see a jump in velocity, which biases the
+        estimate of a short motion.
     """
 
     law: ResistanceLaw
@@ -47,6 +56,12 @@ class OnlineResistanceEstimator:
     sampling_period: float
     """
     The time between two measurements, in seconds.
+    """
+
+    measurement_noise: MeasurementNoise
+    """
+    The noise of the sensors, which decides how the filtered residuals are correlated
+    over time in :meth:`parameter_standard_deviations`.
     """
 
     bandwidth: float = 10.0
@@ -84,12 +99,6 @@ class OnlineResistanceEstimator:
     The time between two updates of :attr:`belief`, in seconds.
     """
 
-    correlation_time: float = 0.3
-    """
-    How long filtered residuals stay correlated, in seconds, for
-    :meth:`parameter_standard_deviations`.
-    """
-
     tolerated_sampling_deviation: float = 0.5
     """
     The fraction of :attr:`sampling_period` by which the time between two measurements
@@ -111,7 +120,6 @@ class OnlineResistanceEstimator:
             "standstill_speed": self.standstill_speed,
             "keeping_period": self.keeping_period,
             "update_period": self.update_period,
-            "correlation_time": self.correlation_time,
         }
         for setting_name, value in positive_settings.items():
             if value <= 0:
@@ -127,6 +135,13 @@ class OnlineResistanceEstimator:
         self._last_disturbance_time = -np.inf
         self._last_keeping_time = -np.inf
         self._last_update_time = -np.inf
+        self._impulse_responses = self._filter.impulse_responses(
+            sample_count=int(
+                self.correlation_bandwidth_multiples
+                / (self.bandwidth * self.sampling_period)
+            )
+        )
+        self._pending_times: list[float] = []
         self._pending_regressors: list[np.ndarray] = []
         self._pending_forces: list[float] = []
 
@@ -136,6 +151,14 @@ class OnlineResistanceEstimator:
         Half a sampling period, the slack when comparing elapsed times with periods.
         """
         return 0.5 * self.sampling_period
+
+    @classproperty
+    def correlation_bandwidth_multiples(cls) -> float:
+        """
+        Over how many filter time constants the filters' impulse responses are followed
+        to tell how they correlate noise; beyond, the responses are negligible.
+        """
+        return 20.0
 
     @property
     def settling_time(self) -> float:
@@ -245,6 +268,7 @@ class OnlineResistanceEstimator:
         self._last_keeping_time = time
         if time - self._last_disturbance_time < self.settling_time:
             return
+        self._pending_times.append(time)
         self._pending_regressors.append(regressors)
         self._pending_forces.append(filtered_force)
 
@@ -258,18 +282,31 @@ class OnlineResistanceEstimator:
         if not self._pending_forces:
             return
         self.belief.take_in(
+            times=np.array(self._pending_times),
             regressors=np.array(self._pending_regressors),
             generalized_forces=np.array(self._pending_forces),
         )
+        self._pending_times = []
         self._pending_regressors = []
         self._pending_forces = []
 
     def parameter_standard_deviations(self) -> np.ndarray:
         """
         :return: The standard deviation of each parameter, in the order of
-            :attr:`law`'s terms, allowing for residuals correlated over
-            :attr:`correlation_time`.
+            :attr:`law`'s terms, allowing for the correlation over time that the
+            filters give :attr:`measurement_noise`.
         """
-        lag_count = int(round(self.correlation_time / self.keeping_period))
-        covariance = self.belief.correlation_robust_covariance(lag_count=lag_count)
+        mean = self.belief.mean
+        position_coefficients = np.zeros(3)
+        for index, term in enumerate(self.law.terms):
+            if isinstance(term, PositionDerivativeTerm):
+                position_coefficients[term.derivative_order] = mean[index]
+        residual_correlation = self.measurement_noise.filtered_residual_correlation(
+            impulse_responses=self._impulse_responses,
+            position_coefficients=position_coefficients,
+            sampling_period=self.sampling_period,
+        )
+        covariance = self.belief.correlated_noise_covariance(
+            residual_correlation=residual_correlation
+        )
         return np.sqrt(np.diag(covariance))
