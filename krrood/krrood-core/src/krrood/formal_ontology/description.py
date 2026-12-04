@@ -16,6 +16,8 @@ from krrood.formal_ontology.basic_category import (
     Endurant,
     NonAgentiveSocialObject,
     Particular,
+    Perdurant,
+    QualityRegion,
     Situation,
 )
 from krrood.formal_ontology.semantic_relationship import (
@@ -51,6 +53,41 @@ class Role(Concept):
     """
     A concept that classifies an endurant, such as the role of an ingredient in a
     recipe.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class EventType(Concept):
+    """
+    A concept that classifies a perdurant, saying how it is to be interpreted, executed
+    or expected, such as the type of event a departure is.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class Task(EventType):
+    """
+    An event type that classifies actions to be executed, such as reaching a
+    destination, which driving a car or taking a train can execute.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class Parameter(Concept):
+    """
+    A concept that classifies a region, as a constraint or a selection on observable
+    values, such as being of age for the ages above 17 years.
+    """
+
+
+# %% Actions
+
+
+@dataclass(eq=False, kw_only=True)
+class Action(Perdurant):
+    """
+    A perdurant in which at least one agent takes part and which executes a task, such
+    as boiling water by putting a pot on a fire.
     """
 
 
@@ -148,6 +185,90 @@ class HasRoles(HasConcepts[IsRoleRelationship]):
     """
     Endurants whose concepts are all roles they play.
     """
+
+
+@dataclass(kw_only=True)
+class IsTaskExecutionRelationship(IsClassificationRelationship):
+    """
+    Marks a field as holding tasks its owner, an action, executes, such as the task of
+    boiling an action of heating water executes.
+    """
+
+    @classproperty
+    def admitted_relata(cls) -> list[RelataCategories]:
+        """
+        :return: An action and a task it executes :cite:p:`gangemi_dul_owl`
+            (*executesTask*).
+        """
+        return [RelataCategories(owner_category=Action, related_category=Task)]
+
+
+@dataclass(kw_only=True)
+class IsParametrizationRelationship(IsClassificationRelationship):
+    """
+    Marks a field as holding parameters that classify its owner, a region, such as being
+    of age for the ages above 17 years.
+    """
+
+    @classproperty
+    def admitted_relata(cls) -> list[RelataCategories]:
+        """
+        :return: A region and a parameter classifying it :cite:p:`gangemi_dul_owl`
+            (*isParametrizedBy*).
+        """
+        return [
+            RelataCategories(owner_category=QualityRegion, related_category=Parameter)
+        ]
+
+
+# %% Tasks of roles
+
+
+@dataclass(kw_only=True)
+class IsRoleTaskRelationship(IsSemanticRelationship):
+    """
+    Marks a field as holding tasks that come with its owner, a role, such as giving
+    exams for the role of a student.
+    """
+
+    @classproperty
+    def admitted_relata(cls) -> list[RelataCategories]:
+        """
+        :return: A role and a task that comes with it :cite:p:`gangemi_dul_owl`
+            (*hasTask*).
+        """
+        return [RelataCategories(owner_category=Role, related_category=Task)]
+
+
+TRoleTaskRelationship = TypeVar(
+    "TRoleTaskRelationship",
+    bound=IsRoleTaskRelationship,
+    default=IsRoleTaskRelationship,
+)
+
+
+@dataclass(eq=False, kw_only=True)
+class HasTasks(
+    HasSemanticRelationships,
+    Generic[TRoleTaskRelationship],
+    SubClassSafeGeneric,
+    Mixin,
+):
+    """
+    Owner class of the tasks of roles: roles whose task fields hold the tasks that come
+    with them.
+    """
+
+    @property
+    def tasks(self) -> list[Any]:
+        """
+        :return: The tasks that come with this role, from all of its task fields.
+        """
+        return self.related_entities(
+            relationship_type=self.get_type_of_generic_parameter(
+                parameter=TRoleTaskRelationship
+            )
+        )
 
 
 # %% Concepts of a description

@@ -57,6 +57,7 @@ parts:
         - file: formal_ontology/dul
         - file: formal_ontology/information
         - file: formal_ontology/descriptions
+        - file: formal_ontology/tasks
 
 - caption: Role Pattern
   chapters:
