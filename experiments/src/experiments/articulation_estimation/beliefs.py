@@ -164,6 +164,31 @@ class FakedBelief:
             ),
         )
 
+    @property
+    def vague(self) -> ArticulationPrior:
+        """
+        The same belief held with :attr:`cautious_spreads`, as an alternative the twin
+        does not favor.
+        """
+        direction_spread, line_spread = self.cautious_spreads
+        return ArticulationPrior(
+            screw_axis=self.prior.screw_axis,
+            direction_standard_deviation=direction_spread,
+            line_standard_deviation=line_spread,
+        )
+
+    @classproperty
+    def alternative_conditions(cls) -> dict[BeliefCondition, BeliefCondition]:
+        """
+        For the condition of a favored belief, that of the alternative of the other kind
+        that competes with it.
+        """
+        return {
+            BeliefCondition.RIGHT: BeliefCondition.WRONG_KIND,
+            BeliefCondition.OFF: BeliefCondition.WRONG_KIND,
+            BeliefCondition.WRONG_KIND: BeliefCondition.RIGHT,
+        }
+
     @classmethod
     def hinge(
         cls, *, direction: npt.NDArray[np.float64], point: npt.NDArray[np.float64]

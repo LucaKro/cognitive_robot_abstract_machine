@@ -47,6 +47,10 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.hypotheses import (
+    ScrewMotionHypotheses,
+    ScrewMotionHypothesis,
+)
 from semantic_digital_twin.articulation_estimation.priors import (
     ArticulationPrior,
     PriorWeight,
@@ -484,13 +488,70 @@ enough observations overrule it. How much it counts is a `PriorWeight`: the erro
 as for the [covariance](#how-sure-the-fit-is), times a factor. A large factor helps much when the
 belief is right and harms as much when it is of the wrong kind; on
 [recorded motions](articulation_estimation_rbo.md#with-a-belief) no factor serves both. A single
-belief is therefore only safe among alternatives that the observations can choose from.
+belief is therefore only safe among alternatives that the observations can choose from, as below.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
 assert np.allclose(door_belief.direction, [0, 0, 1], atol=0.02)
 assert axis_errors(start_fit_with_belief)[0] < axis_errors(start_fit)[0]
 assert axis_errors(start_fit_with_belief)[1] < axis_errors(start_fit)[1]
+```
+
+## Competing beliefs
+
+`ScrewMotionHypotheses` holds several beliefs, typically the one the twin favors with a small spread and
+alternatives of the other kinds with a larger one. Each `ScrewMotionHypothesis` is refit whenever new
+observations arrive, starting from its previous fit, and `most_likely` is the one whose fit, the
+belief's cost included, explains them best. Here the twin wrongly believes that the door slides along
+the way its handle first moves, and keeps a vague hinge as the alternative:
+
+```{code-cell} ipython3
+first_step = door_poses[1, :3, 3] - door_poses[0, :3, 3]
+slide_belief = ArticulationPrior(
+    screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
+        axis=Vector3Dimensional(*(first_step / np.linalg.norm(first_step)))
+    ),
+    direction_standard_deviation=np.radians(5.0),
+)
+vague_hinge = ArticulationPrior(
+    screw_axis=door_belief.screw_axis,
+    direction_standard_deviation=np.radians(10.0),
+    line_standard_deviation=0.1,
+)
+door_hypotheses = ScrewMotionHypotheses(
+    hypotheses=[
+        ScrewMotionHypothesis(
+            prior=prior,
+            noise=tracker_noise,
+            prior_weight=PriorWeight.motion_capture(),
+            observation_stride=1,
+        )
+        for prior in (slide_belief, vague_hinge)
+    ]
+)
+for count in range(2, len(door_poses) + 1):
+    door_hypotheses.update(
+        observations=PoseObservations(parent_T_child_stack=door_poses[:count])
+    )
+    if count in (2, 4, 8, len(door_poses)):
+        chosen = door_hypotheses.most_likely
+        print(
+            f"{count} poses:",
+            "the hinge" if chosen.prior is vague_hinge else "the slide",
+            "is most likely",
+        )
+```
+
+The door's turn shows in its orientation from the second pose on, so the hinge wins at once.
+`PriorWeight.motion_capture()` weighs each belief by the errors' correlation time times 10, chosen on
+[recorded motions](articulation_estimation_rbo.md#competing-beliefs). Each hypothesis fits every third
+observation by default, since a tracker at 100 Hz repeats nearly the same error in consecutive poses,
+and at most 100 of them, doubling the stride beyond, so that an update takes about the same time however
+long the motion goes on; this door is observed only 15 times, so every observation is used.
+
+```{code-cell} ipython3
+:tags: [remove-cell]
+assert door_hypotheses.most_likely.prior is vague_hinge
 ```
 
 ## How the fit works

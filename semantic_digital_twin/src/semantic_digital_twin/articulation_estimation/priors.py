@@ -12,11 +12,13 @@ from functools import cached_property
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import Self
 from krrood_spatial_math.spatial_types import ScrewAxis
 
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     ErrorCorrelation,
+    EstimatedErrorCorrelation,
 )
 from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
 
@@ -191,6 +193,17 @@ class PriorWeight:
     """
     How much more a fit of real recordings errs than its covariance predicts.
     """
+
+    @classmethod
+    def motion_capture(cls) -> Self:
+        """
+        :return: The weight chosen on the RBO dataset's motion capture: the correlation
+            time estimated from the errors, times 10. Among competing beliefs, a factor
+            of 30 or more made a belief 10° and 10 cm off pull the fit away.
+        """
+        return cls(
+            error_correlation=EstimatedErrorCorrelation(), covariance_factor=10.0
+        )
 
     def weight(self, *, standardized_errors: npt.NDArray[np.float64]) -> float:
         """

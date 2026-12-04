@@ -312,6 +312,30 @@ class ScrewMotionParameters:
             normal_equations=normal_equations,
         )
 
+    def copy_with_appended_positions(self, *, observations: PoseObservations) -> Self:
+        """
+        :param observations: The observations this motion explains, followed by new
+            ones.
+        :return: A copy that explains the new observations too, each at the position
+            whose displacement along the screw axis from the pose at position zero comes
+            closest to the observation's.
+        """
+        new_poses = observations.parent_T_child_stack[len(self.positions) :]
+        exponential_coordinates = RigidTransform.from_matrix(
+            new_poses @ np.linalg.inv(self.reference_parent_T_child)
+        ).as_exp_coords()
+        return replace(
+            self,
+            positions=np.concatenate(
+                [
+                    self.positions,
+                    exponential_coordinates
+                    @ self.screw_axis_entries
+                    / (self.screw_axis_entries @ self.screw_axis_entries),
+                ]
+            ),
+        )
+
     def copy_with_normalized_screw_axis(self) -> Self:
         """
         :return: A copy describing the same motion, with the screw axis normalized as
