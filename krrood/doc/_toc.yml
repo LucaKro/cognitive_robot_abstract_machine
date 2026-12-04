@@ -54,6 +54,7 @@ parts:
       sections:
         - file: formal_ontology/dolce
         - file: formal_ontology/qualities
+        - file: formal_ontology/dul
 
 - caption: Role Pattern
   chapters:

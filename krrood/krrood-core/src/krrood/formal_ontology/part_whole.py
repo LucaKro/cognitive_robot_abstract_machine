@@ -130,3 +130,37 @@ class HasParts(
                 parameter=TPartWholeRelationship
             )
         )
+
+
+# %% Components
+
+
+@dataclass(kw_only=True)
+class IsComponentRelationship(IsPartWholeRelationship):
+    """
+    Marks a field as holding a component of its owner: a proper part with a place in the
+    design of a system, such as the engine of a car.
+
+    Unlike parthood in general, a component of a component need not be a component of
+    the whole.
+    """
+
+    @classproperty
+    def admitted_relata(cls) -> list[RelataCategories]:
+        """
+        :return: A system and its component, both endurants of the same kind
+            :cite:p:`gangemi_dul_owl` (*hasComponent*), within the pairs
+            :class:`IsPartWholeRelationship` admits.
+        """
+        return [
+            RelataCategories(owner_category=category, related_category=category)
+            for category in (PhysicalEndurant, NonPhysicalEndurant, ArbitrarySum)
+        ]
+
+
+@dataclass(eq=False, kw_only=True)
+class HasComponents(HasParts[IsComponentRelationship]):
+    """
+    Wholes whose parts are all components: systems, whose design gives each part its
+    place.
+    """
