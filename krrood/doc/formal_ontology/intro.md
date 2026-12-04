@@ -35,6 +35,8 @@ SOMA, the ontology of everyday activities used for robots in this group, does th
 top of DOLCE {cite:p}`bessler2021soma`. `krrood.formal_ontology` plays that role for
 Python dataclasses: it says what a relationship between an object and the entities in its
 fields *is*, and leaves what the entities are to the domain.
+It follows DOLCE: {doc}`dolce` describes its basic categories and the relations between
+them.
 
 ## Semantic relationships
 

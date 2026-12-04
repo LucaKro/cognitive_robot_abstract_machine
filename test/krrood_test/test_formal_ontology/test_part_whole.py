@@ -8,7 +8,17 @@ from __future__ import annotations
 
 import pytest
 
-from krrood.formal_ontology.exceptions import NoFieldAcceptsEntity
+from krrood.formal_ontology.exceptions import (
+    NoFieldAcceptsEntity,
+    RelataOutsideCategories,
+)
+from krrood.formal_ontology.part_whole import IsPartWholeRelationship
+
+from ..dataset.basic_categories import (
+    Performance,
+    Statue,
+    StatueWithOwnershipAsPart,
+)
 
 from ..dataset.part_whole import (
     Caption,
@@ -86,3 +96,31 @@ def test_a_whole_inherits_the_narrower_kind_its_domain_binds():
 
     assert ColumnSequence.owned_relationship_types() == [IsOrderedPartWholeRelationship]
     assert sequence.parts == [column]
+
+
+# %% Categories
+
+
+@pytest.mark.parametrize(
+    "whole_type",
+    [Statue, Performance, Table],
+    ids=lambda whole_type: whole_type.__name__,
+)
+def test_a_whole_and_parts_of_the_same_kind_are_admitted(whole_type: type):
+    """
+    A physical object with a physical part and a perdurant with perdurants as parts are
+    admitted, and so is a table, which commits to no basic category.
+    """
+    IsPartWholeRelationship.check_each_marked_field_relates_admitted_categories(
+        clazz=whole_type
+    )
+
+
+def test_a_physical_whole_with_a_social_object_as_part_is_refused():
+    """
+    The parts of a physical endurant are physical endurants.
+    """
+    with pytest.raises(RelataOutsideCategories):
+        IsPartWholeRelationship.check_each_marked_field_relates_admitted_categories(
+            clazz=StatueWithOwnershipAsPart
+        )

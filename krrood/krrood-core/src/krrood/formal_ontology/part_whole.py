@@ -12,12 +12,21 @@ from dataclasses import dataclass
 
 from typing_extensions import TYPE_CHECKING, Any, Generic, TypeVar
 
-from krrood.patterns.mixin import Mixin
-from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
+from krrood.formal_ontology.basic_category import (
+    AbstractEntity,
+    ArbitrarySum,
+    NonPhysicalEndurant,
+    Perdurant,
+    PhysicalEndurant,
+)
 from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
     IsSemanticRelationship,
+    RelataCategories,
 )
+from krrood.patterns.classproperty import classproperty
+from krrood.patterns.mixin import Mixin
+from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 
 if TYPE_CHECKING:
     from krrood.class_diagrams.wrapped_field import WrappedField
@@ -34,6 +43,24 @@ class IsPartWholeRelationship(IsSemanticRelationship):
     describe how a part relates to its whole in a domain; a field marked with one of
     them is a part-whole relationship field as well.
     """
+
+    @classproperty
+    def admitted_relata(cls) -> list[RelataCategories]:
+        """
+        :return: A whole and its part of the same kind: both physical endurants, both
+            non-physical endurants, both arbitrary sums, both perdurants or both
+            abstract entities :cite:p:`masolo2003wonderweb` (Ad1 to Ad3, Ad10 to Ad12).
+        """
+        return [
+            RelataCategories(owner_category=category, related_category=category)
+            for category in (
+                PhysicalEndurant,
+                NonPhysicalEndurant,
+                ArbitrarySum,
+                Perdurant,
+                AbstractEntity,
+            )
+        ]
 
 
 # %% Wholes

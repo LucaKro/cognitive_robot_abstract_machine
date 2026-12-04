@@ -51,6 +51,8 @@ parts:
 - caption: Formal Ontology
   chapters:
     - file: formal_ontology/intro
+      sections:
+        - file: formal_ontology/dolce
 
 - caption: Role Pattern
   chapters:
