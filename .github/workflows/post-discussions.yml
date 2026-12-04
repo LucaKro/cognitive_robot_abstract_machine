@@ -1,7 +1,7 @@
 # Posts the discussions waiting in discussion-posts on this notes branch whenever they
 # change, then removes the posted ones from it. Written by `python -m github_workflow
-# idea file` and `idea comment` and by the session log, since a cloud session cannot
-# write Discussions itself; the posts are authored by github-actions[bot].
+# idea file` and by the session log, since a cloud session cannot write Discussions
+# itself; the posts are authored by github-actions[bot].
 name: Post discussions
 on:
   push:
@@ -22,4 +22,4 @@ jobs:
       - name: Post the waiting discussions
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash ".github/scripts/post-discussions.sh" "discussion-posts" ".github/scripts/discussion-categories.graphql" ".github/scripts/create-discussion.graphql" ".github/scripts/find-discussions.graphql" ".github/scripts/add-discussion-comment.graphql" ".github/scripts/find-numbered-discussion.graphql" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" ".github/scripts/commit-notes-branch.sh"
+        run: bash ".github/scripts/post-discussions.sh" "discussion-posts" ".github/scripts/discussion-categories.graphql" ".github/scripts/create-discussion.graphql" ".github/scripts/find-discussions.graphql" ".github/scripts/add-discussion-comment.graphql" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" ".github/scripts/commit-notes-branch.sh"
