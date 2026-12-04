@@ -131,5 +131,5 @@ The relata checks follow DUL's domains and ranges. Only an endurant plays a role
 situation satisfies a description, and an information object expresses a social object,
 such as a concept, not a physical thing.
 
-DUL refines concepts further, into *EventType*, *Task* and *Parameter*. They classify
-events, actions and regions, and krrood does not model them yet.
+DUL refines concepts further, into *EventType*, *Task* and *Parameter*, which classify
+events, actions and regions; {doc}`tasks` covers them.

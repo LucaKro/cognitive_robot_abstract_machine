@@ -12,7 +12,12 @@ from dataclasses import dataclass
 
 from typing_extensions import Any, Generic, TypeVar
 
-from krrood.formal_ontology.basic_category import Endurant, Perdurant
+from krrood.formal_ontology.basic_category import (
+    AgentivePhysicalObject,
+    AgentiveSocialObject,
+    Endurant,
+    Perdurant,
+)
 from krrood.formal_ontology.semantic_relationship import (
     HasSemanticRelationships,
     IsSemanticRelationship,
@@ -99,3 +104,28 @@ class HasParticipants(
                 parameter=TParticipationRelationship
             )
         )
+
+
+# %% Agents
+
+
+@dataclass(kw_only=True)
+class IsAgentInvolvementRelationship(IsParticipationRelationship):
+    """
+    Marks a field as holding agents that take part in its owner, a perdurant, such as
+    the cook of a cooking.
+
+    An agent is an endurant to which intentions are ascribed.
+    """
+
+    @classproperty
+    def admitted_relata(cls) -> list[RelataCategories]:
+        """
+        :return: A perdurant and an agentive physical or social object taking part in it
+            :cite:p:`gangemi_dul_owl` (*involvesAgent*), within the pairs
+            :class:`IsParticipationRelationship` admits.
+        """
+        return [
+            RelataCategories(owner_category=Perdurant, related_category=agent)
+            for agent in (AgentivePhysicalObject, AgentiveSocialObject)
+        ]
