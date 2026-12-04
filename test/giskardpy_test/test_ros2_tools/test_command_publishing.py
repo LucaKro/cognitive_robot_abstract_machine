@@ -29,6 +29,8 @@ from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
     DifferentialDrive,
+    Drive,
+    FlyingDrive,
     OmniDrive,
     ScrewAxisConnection,
 )
@@ -233,7 +235,7 @@ def publish_drive(publisher: DriveVelocityCommandPublisher) -> RecordingPublishe
 def add_drive(
     world: World,
     parent: Body,
-    drive_type: type[OmniDrive] | type[DifferentialDrive],
+    drive_type: type[Drive],
 ) -> None:
     """
     Append a drive to a body.
@@ -249,7 +251,7 @@ def add_drive(
 
 
 def build_drive_world(
-    drive_type: type[OmniDrive] | type[DifferentialDrive],
+    drive_type: type[Drive],
 ) -> World:
     """
     Build a world whose only connection is a drive.
@@ -686,6 +688,36 @@ def test_stopping_publishes_a_zero_twist_in_the_configured_drive_format(
 
     assert isinstance(recorder.published_message, TwistStamped)
     assert recorder.published_message.twist == Twist()
+
+
+def test_flying_drive_command_carries_its_vertical_velocity(init_background_node):
+    world = build_drive_world(FlyingDrive)
+    drive = world.get_connection_by_name(name="brumbrum")
+    world.state[drive.x_velocity.id].velocity = 0.1
+    world.state[drive.y_velocity.id].velocity = 0.2
+    world.state[drive.z_velocity.id].velocity = 0.3
+    world.state[drive.yaw.id].velocity = 0.4
+
+    command = publish_drive(build_drive_publisher(world)).published_message
+
+    assert [command.linear.x, command.linear.y, command.linear.z] == pytest.approx(
+        [0.1, 0.2, 0.3]
+    )
+    assert command.angular.z == pytest.approx(0.4)
+
+
+def test_stopping_a_flying_drive_publishes_a_zero_twist(init_background_node):
+    world = build_drive_world(FlyingDrive)
+    drive = world.get_connection_by_name(name="brumbrum")
+    world.state[drive.z_velocity.id].velocity = 0.3
+    publisher = build_drive_publisher(world)
+    publish_drive(publisher)
+    recorder = RecordingPublisher()
+    publisher.velocity_publisher = recorder
+
+    publisher.stop()
+
+    assert recorder.published_message == Twist()
 
 
 # %% drive publisher and model changes

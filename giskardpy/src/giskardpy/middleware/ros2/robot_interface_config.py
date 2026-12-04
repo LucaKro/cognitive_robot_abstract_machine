@@ -44,9 +44,7 @@ from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
     Connection6DoF,
-    DifferentialDrive,
-    OmniDrive,
-    WheeledDrive,
+    Drive,
 )
 
 if TYPE_CHECKING:
@@ -172,18 +170,23 @@ class ClosedLoopRobotInterfaceConfig(RobotInterfaceConfig, ABC):
     def sync_odometry_topic(
         self,
         *,
+        joint: Drive,
         odometry_topic: str | None = None,
-        joint: OmniDrive | DifferentialDrive = None,
         sync_in_control_loop: bool = True,
-    ):
+    ) -> None:
         """
-        Tell Giskard to sync an odometry joint added during by the world config.
+        Tell Giskard to write the odometry the robot publishes into a drive.
+
+        :param joint: The drive the odometry is written into.
+        :param odometry_topic: The topic the odometry is read from, the only
+            :class:`nav_msgs.msg.Odometry` topic if ``None``.
+        :param sync_in_control_loop: Whether the control loop also reads the odometry,
+            besides the motion server.
         """
         if odometry_topic is None:
             odometry_topic = RosGraph(
                 node=background_node.get_node()
             ).unique_publisher_of_type(topic_type=Odometry)
-        assert isinstance(joint, (OmniDrive, DifferentialDrive))
         synchronizer = OdometrySynchronizer(
             world=self.world,
             node=background_node.get_node(),
@@ -260,7 +263,7 @@ class ClosedLoopRobotInterfaceConfig(RobotInterfaceConfig, ABC):
         self,
         *,
         command_topic: str | None = None,
-        drive: WheeledDrive | None = None,
+        drive: Drive | None = None,
         minimum_linear_velocity: float = 0.0,
         minimum_angular_velocity: float = 0.0,
         command_format: DriveCommandFormat | None = None,
@@ -282,7 +285,7 @@ class ClosedLoopRobotInterfaceConfig(RobotInterfaceConfig, ABC):
             exactly one drive.
         """
         if drive is None:
-            drives = self.world.get_connections_by_type(connection_type=WheeledDrive)
+            drives = self.world.get_connections_by_type(connection_type=Drive)
             if len(drives) != 1:
                 raise NoUniqueDriveError(drives=drives)
             [drive] = drives

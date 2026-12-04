@@ -31,6 +31,7 @@ from semantic_digital_twin.world_description.connections import (
     Connection6DoF,
     DifferentialDrive,
     FixedConnection,
+    FlyingDrive,
     OmniDrive,
     ScrewAxisConnection,
 )
@@ -214,7 +215,7 @@ def test_reference_origin_excludes_joint_state(world_with_two_bodies):
     assert_allclose(origin_when_rotated, expected_origin, atol=1e-9)
 
 
-@pytest.mark.parametrize("drive_type", [OmniDrive, DifferentialDrive])
+@pytest.mark.parametrize("drive_type", [OmniDrive, DifferentialDrive, FlyingDrive])
 def test_has_hardware_interface_round_trip(world_with_two_bodies, drive_type):
     world, _, _ = world_with_two_bodies
     connection = _add_drive(world_with_two_bodies, drive_type)
@@ -232,7 +233,7 @@ def test_has_hardware_interface_round_trip(world_with_two_bodies, drive_type):
     assert connection.controlled_dofs == []
 
 
-@pytest.mark.parametrize("drive_type", [OmniDrive, DifferentialDrive])
+@pytest.mark.parametrize("drive_type", [OmniDrive, DifferentialDrive, FlyingDrive])
 def test_has_hardware_interface_reflects_any_active_dof(
     world_with_two_bodies, drive_type
 ):
@@ -414,6 +415,7 @@ def test_screw_axis_connection_copy_with_new_parent_preserves_screw_axis(
         (Connection6DoF, {}),
         (OmniDrive, {}),
         (DifferentialDrive, {}),
+        (FlyingDrive, {}),
         (
             ScrewAxisConnection,
             {
@@ -505,6 +507,7 @@ def test_create_with_dofs_accepts_the_shared_parameters(connection_type):
         (Connection6DoF, {}),
         (OmniDrive, {}),
         (DifferentialDrive, {}),
+        (FlyingDrive, {}),
         (
             ScrewAxisConnection,
             {
@@ -535,7 +538,7 @@ def test_create_with_dofs_rejects_unknown_keyword_argument(
         )
 
 
-@pytest.mark.parametrize("drive_type", [OmniDrive, DifferentialDrive])
+@pytest.mark.parametrize("drive_type", [OmniDrive, DifferentialDrive, FlyingDrive])
 def test_create_with_dofs_applies_drive_velocity_limits(
     world_with_two_bodies, drive_type
 ):
@@ -681,6 +684,7 @@ def test_joint_dynamics_custom_values():
         (Connection6DoF, {}),
         (OmniDrive, {}),
         (DifferentialDrive, {}),
+        (FlyingDrive, {}),
         (
             ScrewAxisConnection,
             {
@@ -1198,3 +1202,72 @@ def test_position_for_translation_of_a_revolute_connection_raises(
 
     with pytest.raises(ScrewAxisWithoutTranslationError):
         connection.position_for_translation(distance=0.05)
+
+
+# %% flying drive
+
+
+def test_flying_drive_integrates_heading_velocities_turned_by_its_yaw(
+    world_with_two_bodies,
+):
+    world, _, _ = world_with_two_bodies
+    drive = _add_drive(world_with_two_bodies, FlyingDrive)
+    state = world.state
+    state[drive.yaw.id].position = np.pi / 2
+    state[drive.x_velocity.id].velocity = 1.0
+    state[drive.z_velocity.id].velocity = 0.5
+
+    drive.update_state(dt=2.0)
+
+    assert_allclose(
+        [
+            state[drive.x.id].position,
+            state[drive.y.id].position,
+            state[drive.z.id].position,
+        ],
+        [0.0, 2.0, 1.0],
+        atol=1e-9,
+    )
+
+
+def test_flying_drive_keeps_its_velocity_positions_at_zero(world_with_two_bodies):
+    world, _, _ = world_with_two_bodies
+    drive = _add_drive(world_with_two_bodies, FlyingDrive)
+    for velocity in drive.translational_velocity_dofs:
+        world.state[velocity.id].position = 0.3
+
+    drive.update_state(dt=0.1)
+
+    assert [
+        world.state[velocity.id].position
+        for velocity in drive.translational_velocity_dofs
+    ] == [0.0, 0.0, 0.0]
+
+
+def test_flying_drive_reaches_an_origin_with_height_and_tilt(world_with_two_bodies):
+    world, parent, _ = world_with_two_bodies
+    drive = _add_drive(world_with_two_bodies, FlyingDrive)
+    parent_T_child = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+        x=1.0, y=-2.0, z=3.0, roll=0.1, pitch=-0.2, yaw=0.7, reference_frame=parent
+    )
+
+    drive.origin = parent_T_child
+
+    assert_allclose(drive.origin.to_np(), parent_T_child.to_np(), atol=1e-9)
+
+
+def test_flying_drive_leaves_the_plane_of_its_parent(world_with_two_bodies):
+    drive = _add_drive(world_with_two_bodies, FlyingDrive)
+    assert not drive.keeps_child_on_parent_plane
+
+
+def test_flying_drive_is_commanded_with_its_heading_velocities_and_yaw(
+    world_with_two_bodies,
+):
+    drive = _add_drive(world_with_two_bodies, FlyingDrive)
+    assert drive.active_dofs == [
+        drive.x_velocity,
+        drive.y_velocity,
+        drive.z_velocity,
+        drive.yaw,
+    ]

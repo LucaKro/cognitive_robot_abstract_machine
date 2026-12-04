@@ -12,7 +12,7 @@ from giskardpy.exceptions import (
     SetupException,
 )
 from krrood_synchronization.messages import Sender
-from semantic_digital_twin.world_description.connections import WheeledDrive
+from semantic_digital_twin.world_description.connections import Drive
 
 
 @dataclass(kw_only=True)
@@ -102,7 +102,7 @@ class NoUniqueDriveError(SetupException):
     drive, and the world does not hold exactly one.
     """
 
-    drives: list[WheeledDrive]
+    drives: list[Drive]
     """
     The drives the world holds.
     """

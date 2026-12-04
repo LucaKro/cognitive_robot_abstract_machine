@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<!-- The X3 UAV of Gazebo's "X3 UAV" model, its frame and rotors as plain shapes of the model's sizes. -->
+<robot name="x3_uav">
+  <link name="base_link">
+    <visual>
+      <geometry>
+        <box size="0.47 0.47 0.11"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="0.47 0.47 0.11"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="rotor_0">
+    <visual>
+      <geometry>
+        <cylinder radius="0.1" length="0.005"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="rotor_1">
+    <visual>
+      <geometry>
+        <cylinder radius="0.1" length="0.005"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="rotor_2">
+    <visual>
+      <geometry>
+        <cylinder radius="0.1" length="0.005"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="rotor_3">
+    <visual>
+      <geometry>
+        <cylinder radius="0.1" length="0.005"/>
+      </geometry>
+    </visual>
+  </link>
+  <joint name="rotor_0_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="rotor_0"/>
+    <origin xyz="0.13 -0.22 0.023"/>
+  </joint>
+  <joint name="rotor_1_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="rotor_1"/>
+    <origin xyz="-0.13 0.2 0.023"/>
+  </joint>
+  <joint name="rotor_2_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="rotor_2"/>
+    <origin xyz="0.13 0.22 0.023"/>
+  </joint>
+  <joint name="rotor_3_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="rotor_3"/>
+    <origin xyz="-0.13 -0.2 0.023"/>
+  </joint>
+</robot>
