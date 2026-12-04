@@ -164,6 +164,37 @@ A slide's belief allows it to turn by 0.15 rad per meter of sliding: with 0.5, a
 slide at factor 10 left the handle 0.82 cm [3.5 cm] off at a tenth of the excursion, against 0.59 cm
 [2.1 cm].
 
+## Competing beliefs
+
+[Competing beliefs](articulation_estimation.md#competing-beliefs) make a belief safe. Each set holds the
+faked belief the twin favors and a vague alternative of the other kind, believed to within 10° and 10 cm:
+a belief of the wrong kind competes with the right axis, a right or an off one with the wrong kind. The
+set is updated every 10 observations, at 10 Hz, as the motion arrives, and its most likely hypothesis
+predicts the handle from the latest observation. The distance at a tenth of the excursion, median [90th
+percentile], and how often the most likely hypothesis is of the right kind:
+
+| Favored belief | Factor 3 | 10 | 30 | 100 |
+| --- | --- | --- | --- | --- |
+| Revolute, none | 1.94 cm [8.7 cm] | | | |
+| Revolute, right | 0.88 cm [4.0 cm] 98 % | 0.72 cm [2.3 cm] 99 % | 0.61 cm [1.8 cm] 98 % | 0.49 cm [1.3 cm] 98 % |
+| Revolute, off | 1.24 cm [5.8 cm] 99 % | 1.25 cm [4.8 cm] 98 % | 1.58 cm [5.4 cm] 94 % | 2.64 cm [9.9 cm] 83 % |
+| Revolute, wrong kind | 1.14 cm [5.8 cm] 99 % | 0.89 cm [3.5 cm] 100 % | 0.74 cm [2.4 cm] 99 % | 0.63 cm [1.9 cm] 98 % |
+| Prismatic, none | 2.64 cm [11.4 cm] | | | |
+| Prismatic, right | 0.90 cm [7.1 cm] 65 % | 0.65 cm [4.1 cm] 80 % | 0.54 cm [3.2 cm] 85 % | 0.45 cm [2.4 cm] 89 % |
+| Prismatic, off | 1.15 cm [7.1 cm] 66 % | 1.08 cm [4.5 cm] 78 % | 1.16 cm [4.2 cm] 79 % | 1.21 cm [4.2 cm] 81 % |
+| Prismatic, wrong kind | 0.85 cm [3.7 cm] 89 % | 0.70 cm [3.1 cm] 91 % | 0.57 cm [2.3 cm] 90 % | 0.45 cm [2.4 cm] 90 % |
+
+A belief of the wrong kind, which alone left hinges 6.20 cm off at factor 10, costs the set almost
+nothing: at factor 10, the right kind wins in 91–100 % of the motions at a tenth of the excursion, and by half of it in
+95–100 %. A right belief keeps improving with the factor, but it is the axis of the whole motion's fit,
+so trusting it more is bound to look better. A belief that is off shows what trusting too much costs:
+for hinges, its set is best at factors 3 and 10 and worse from 30 on. `PriorWeight.motion_capture()`
+therefore takes 10. Slides remain the weak case: early in a motion, the vague hinge explains a short
+slide that turns slightly about as well, and wins in a fifth of the slides with a right belief at a tenth
+of the excursion.
+
+An update of a set of two took a median of 3.9 ms and at most 76 ms, with six motions running at once.
+
 ## Running it
 
 The experiment lives in the `experiments` package, in `experiments.articulation_estimation`. It
@@ -179,7 +210,7 @@ python -m experiments.articulation_estimation.runner \
 how well the fit of the whole motion predicts its handle, the noise estimated for it, the tracker's
 noise where the part stood still, and the fits of the observations up to
 10 %, 25 % and 50 % of its excursion with how often their spread holds the recorded handle, and with
-each faked belief.
+each faked belief, and the sets of competing beliefs.
 
 ## Other estimators measured
 

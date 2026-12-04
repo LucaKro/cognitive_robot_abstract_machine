@@ -520,6 +520,11 @@ def test_experiment_recovers_a_joint_recorded_three_times(
             for belief_fit in partial_fit.belief_fits:
                 if belief_fit.condition == BeliefCondition.RIGHT:
                     assert belief_fit.prediction_errors.median_meters < 0.01
+        assert len(result.hypothesis_sets) == 3 * 4
+        for hypothesis_set in result.hypothesis_sets:
+            assert len(hypothesis_set.shares) == 3
+            if hypothesis_set.favored_condition == BeliefCondition.RIGHT:
+                assert hypothesis_set.shares[-1].is_of_the_right_kind
 
 
 # %% Handles and predictions

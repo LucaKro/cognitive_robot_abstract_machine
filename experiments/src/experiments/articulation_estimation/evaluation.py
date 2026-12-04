@@ -31,6 +31,9 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.hypotheses import (
+    ScrewMotionHypotheses,
+)
 from semantic_digital_twin.articulation_estimation.priors import PriorWeight
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     ErrorCorrelation,
@@ -585,6 +588,56 @@ class BeliefFitResult:
 
 
 @dataclass(kw_only=True)
+class HypothesisSetShare:
+    """
+    The most likely hypothesis of a set once the motion reaches a share of its excursion.
+    """
+
+    excursion_fraction: float
+    """
+    The share of the excursion.
+    """
+
+    prediction_errors: PredictionErrors
+    """
+    How well its fit predicts the handle over the rest of the motion.
+    """
+
+    is_of_the_right_kind: bool
+    """
+    Whether it turns the child where the joint is revolute, or not where it slides.
+    """
+
+
+@dataclass(kw_only=True)
+class HypothesisSetResult:
+    """
+    How a set of a favored faked belief and a vague alternative of the other kind,
+    updated as the observations arrive, predicts the handle.
+    """
+
+    favored_condition: BeliefCondition
+    """
+    How the favored belief relates to the joint.
+    """
+
+    covariance_factor: float
+    """
+    The factor of the beliefs' :class:`PriorWeight`.
+    """
+
+    shares: list[HypothesisSetShare] = field(default_factory=list)
+    """
+    The most likely hypothesis at each share of the excursion.
+    """
+
+    update_seconds: list[float] = field(default_factory=list)
+    """
+    The time each update of the set took.
+    """
+
+
+@dataclass(kw_only=True)
 class PartialFitResult:
     """
     The fit of the observations up to a share of a joint motion's excursion.
@@ -706,6 +759,11 @@ class JointMotionResult:
     The fits of the observations up to shares of the excursion.
     """
 
+    hypothesis_sets: list[HypothesisSetResult] = field(default_factory=list)
+    """
+    Sets of a favored faked belief and an alternative, updated as the motion goes on.
+    """
+
 
 @dataclass(kw_only=True)
 class JointEvaluation:
@@ -730,6 +788,20 @@ class JointEvaluation:
     The factors of the faked beliefs' weights.
     """
 
+    set_covariance_factors: list[float] = field(
+        default_factory=lambda: [3.0, 10.0, 30.0, 100.0]
+    )
+    """
+    The factors of the beliefs' weights in the hypothesis sets.
+    """
+
+    @classproperty
+    def update_step(cls) -> int:
+        """
+        The observations between updates of a hypothesis set: 10 Hz at 100 Hz.
+        """
+        return 10
+
     def evaluate(self) -> JointMotionResult:
         """
         :return: The prediction errors of the full fit and of the partial fits.
@@ -739,6 +811,13 @@ class JointEvaluation:
             motion=motion, screw_axis_entries=self.full_fit.screw_axis_entries
         )
         excursion = self.full_fit.excursion
+        counts = [
+            max(
+                int(np.argmax(excursion >= fraction * excursion[-1]) + 1),
+                PoseObservations.required_observation_count,
+            )
+            for fraction in self.excursion_fractions
+        ]
         return JointMotionResult(
             interaction_name=motion.interaction.name,
             object_name=motion.interaction.object_name,
@@ -759,14 +838,13 @@ class JointEvaluation:
             ),
             partial_fits=[
                 self.partial_fit_result(
-                    fraction=fraction,
-                    observation_count=int(
-                        np.argmax(excursion >= fraction * excursion[-1]) + 1
-                    ),
-                    handle=handle,
+                    fraction=fraction, observation_count=count, handle=handle
                 )
-                for fraction in self.excursion_fractions
+                for fraction, count in zip(self.excursion_fractions, counts)
             ],
+            hypothesis_sets=self.hypothesis_set_results(
+                handle=handle, observation_counts=counts
+            ),
         )
 
     def partial_fit_result(
@@ -833,21 +911,9 @@ class JointEvaluation:
         :return: How well it predicts the handle refined with each faked belief, made
             from the full fit, at each of :attr:`covariance_factors`.
         """
-        motion = self.full_fit.motion
-        stack = motion.observations.parent_T_child_stack
-        random_numbers = np.random.default_rng(
-            zlib.crc32(f"{motion.interaction.name}/{motion.joint_index}".encode())
-        )
-        handle_point = (stack[0] @ np.r_[handle.point, 1.0])[:3]
+        stack = self.full_fit.motion.observations.parent_T_child_stack
         results = []
-        for condition in BeliefCondition:
-            belief = FakedBelief.from_screw_axis(
-                condition=condition,
-                kind=motion.joint.kind,
-                screw_axis_entries=self.full_fit.screw_axis_entries,
-                handle_point=handle_point,
-                random_numbers=random_numbers,
-            )
+        for condition, belief in self.faked_beliefs(handle=handle).items():
             for factor in self.covariance_factors:
                 fit = belief_free_fit.refined_with_prior(
                     prior=belief.prior,
@@ -868,4 +934,87 @@ class JointEvaluation:
                         ),
                     )
                 )
+        return results
+
+    def faked_beliefs(self, *, handle: Handle) -> dict[BeliefCondition, FakedBelief]:
+        """
+        :return: One faked belief per condition, made from the full fit, turned and moved
+            the same way whenever they are asked for.
+        """
+        motion = self.full_fit.motion
+        stack = motion.observations.parent_T_child_stack
+        random_numbers = np.random.default_rng(
+            zlib.crc32(f"{motion.interaction.name}/{motion.joint_index}".encode())
+        )
+        handle_point = (stack[0] @ np.r_[handle.point, 1.0])[:3]
+        return {
+            condition: FakedBelief.from_screw_axis(
+                condition=condition,
+                kind=motion.joint.kind,
+                screw_axis_entries=self.full_fit.screw_axis_entries,
+                handle_point=handle_point,
+                random_numbers=random_numbers,
+            )
+            for condition in BeliefCondition
+        }
+
+    def hypothesis_set_results(
+        self, *, handle: Handle, observation_counts: list[int]
+    ) -> list[HypothesisSetResult]:
+        """
+        :param observation_counts: The observations up to each of
+            :attr:`excursion_fractions`.
+        :return: For each favored belief and factor, a set of it and the vague
+            alternative of the other kind, updated every :attr:`update_step`
+            observations with the dataset's :attr:`RBODataset.tracker_noise`, and its
+            most likely hypothesis at each share.
+        """
+        motion = self.full_fit.motion
+        stack = motion.observations.parent_T_child_stack
+        beliefs = self.faked_beliefs(handle=handle)
+        end = max(observation_counts)
+        results = []
+        for condition, belief in beliefs.items():
+            alternative = beliefs[FakedBelief.alternative_conditions[condition]].vague
+            for factor in self.set_covariance_factors:
+                hypotheses = ScrewMotionHypotheses.from_priors(
+                    priors=[belief.prior, alternative],
+                    noise=RBODataset.tracker_noise,
+                    prior_weight=PriorWeight(
+                        error_correlation=EstimatedErrorCorrelation(),
+                        covariance_factor=factor,
+                    ),
+                )
+                result = HypothesisSetResult(
+                    favored_condition=condition, covariance_factor=factor
+                )
+                pending = list(zip(self.excursion_fractions, observation_counts))
+                for count in [
+                    *range(self.update_step, end, self.update_step),
+                    end,
+                ]:
+                    start = time.perf_counter()
+                    hypotheses.update(
+                        observations=PoseObservations(
+                            parent_T_child_stack=stack[:count]
+                        )
+                    )
+                    result.update_seconds.append(time.perf_counter() - start)
+                    while pending and count >= pending[0][1]:
+                        fraction, _ = pending.pop(0)
+                        chosen = hypotheses.most_likely
+                        result.shares.append(
+                            HypothesisSetShare(
+                                excursion_fraction=fraction,
+                                prediction_errors=PredictionErrors.from_screw_axis(
+                                    screw_axis_entries=chosen.fit.screw_axis.to_np(),
+                                    parent_T_child_stack=stack,
+                                    start=count - 1,
+                                    handle=handle,
+                                ),
+                                is_of_the_right_kind=chosen.prior.is_revolute
+                                == (motion.joint.kind == JointKind.REVOLUTE),
+                            )
+                        )
+                results.append(result)
         return results
