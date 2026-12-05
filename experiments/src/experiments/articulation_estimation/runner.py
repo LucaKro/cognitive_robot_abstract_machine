@@ -78,7 +78,9 @@ class RBOExperiment:
 
     def run(self) -> list[JointMotionResult]:
         """
-        :return: The evaluation of every joint motion that moved far enough.
+        :return: The evaluation of every joint motion that moved far enough and whose
+            child mesh lies where the recording has the part, see
+            :attr:`FullFit.mesh_matches_recording`.
         """
         interactions = [
             interaction
@@ -95,6 +97,7 @@ class RBOExperiment:
                 JointEvaluation(full_fit=fit)
                 for fit in full_fits
                 if fit.excursion[-1] >= self.smallest_excursion[fit.motion.joint.kind]
+                and fit.mesh_matches_recording
             ]
             return list(pool.imap_unordered(JointEvaluation.evaluate, evaluations))
 

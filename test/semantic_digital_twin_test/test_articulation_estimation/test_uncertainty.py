@@ -230,16 +230,31 @@ def test_known_correlation_scales_the_independent_covariance(
     tracker_noise: ObservationNoise,
 ):
     """
-    A sensor's known correlation time replaces the estimated one, whatever the errors.
+    A sensor's known correlation, in seconds, replaces the estimated one, whatever the
+    errors: 0.06 s at 100 observations per second count as 6 observations.
     """
     fit = fitted_door(noise=tracker_noise, seed=6)
     covariance = fit.shared_parameter_covariance(
-        error_correlation=KnownErrorCorrelation(sensor_correlation_time=6.0)
+        error_correlation=KnownErrorCorrelation(
+            correlation_seconds=0.06, observation_rate=100.0
+        )
     )
-    assert covariance.correlation_time == 6.0
+    assert covariance.correlation_time == pytest.approx(6.0)
     assert_allclose(
         covariance.covariance_matrix, 6.0 * covariance.independent_covariance_matrix
     )
+
+
+def test_a_correlation_shorter_than_one_observation_counts_as_one():
+    """
+    Noise correlated for less than the time between two observations leaves them
+    independent.
+    """
+    correlation = KnownErrorCorrelation(
+        correlation_seconds=0.001, observation_rate=10.0
+    )
+
+    assert correlation.correlation_time(errors=np.zeros((5, 6))) == 1.0
 
 
 def test_correlated_errors_widen_the_covariance(tracker_noise: ObservationNoise):

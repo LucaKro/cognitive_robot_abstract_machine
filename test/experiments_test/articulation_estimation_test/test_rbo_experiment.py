@@ -33,8 +33,9 @@ from experiments.articulation_estimation.rbo_dataset import (
 )
 from experiments.articulation_estimation.evaluation import (
     FullFit,
-    Handle,
+    HandlePoint,
     PredictionErrors,
+    ScrewModelError,
     SpreadCoverage,
     StillStretch,
 )
@@ -534,11 +535,13 @@ def test_handle_of_a_door_is_its_far_edge_at_mid_height(tmp_path: Path):
     (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
     joint = revolute_joint()
 
-    handle = Handle.from_motion(
+    handle = HandlePoint.from_motion(
         motion=motion, screw_axis_entries=joint.screw_axis_entries
     )
 
-    surface = motion.joint.child_mesh.surface_points(count=Handle.surface_point_count)
+    surface = motion.joint.child_mesh.surface_points(
+        count=HandlePoint.surface_point_count
+    )
     first = motion.observations.parent_T_child_stack[0]
     placed = surface @ first[:3, :3].T + first[:3, 3]
     handle_placed = first[:3, :3] @ handle.point + first[:3, 3]
@@ -546,6 +549,52 @@ def test_handle_of_a_door_is_its_far_edge_at_mid_height(tmp_path: Path):
     radial = lambda points: np.linalg.norm((points - axis_point)[..., :2], axis=-1)
     assert radial(handle_placed) == pytest.approx(radial(placed).max(), abs=0.01)
     assert abs(handle_placed[2] - placed[:, 2].mean()) <= 0.25 * np.ptp(placed[:, 2])
+
+
+def test_a_door_turning_at_its_edge_matches_its_mesh(tmp_path: Path):
+    """
+    A door whose hinge runs along its edge holds its handle within its mesh's extent.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=1
+    )
+    (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
+    joint = revolute_joint()
+
+    full_fit = FullFit(
+        motion=motion,
+        noise=ObservationNoise(
+            position_standard_deviation=0.001, orientation_standard_deviation=0.005
+        ),
+        screw_axis_entries=joint.screw_axis_entries,
+        positions=joint.positions,
+        seconds=0.0,
+    )
+
+    assert full_fit.mesh_matches_recording
+
+
+def test_a_hinge_far_from_the_mesh_does_not_match_it(tmp_path: Path):
+    """
+    A hinge two meters from the mesh, as a mesh placed on the wrong side of its marker
+    set gives, puts the handle farther from the hinge than the mesh is long.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=1
+    )
+    (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
+
+    full_fit = FullFit(
+        motion=motion,
+        noise=ObservationNoise(
+            position_standard_deviation=0.001, orientation_standard_deviation=0.005
+        ),
+        screw_axis_entries=np.array([0.0, 0.0, 1.0, 0.0, -2.0, 0.0]),
+        positions=revolute_joint().positions,
+        seconds=0.0,
+    )
+
+    assert not full_fit.mesh_matches_recording
 
 
 @pytest.mark.parametrize(
@@ -556,7 +605,7 @@ def test_true_screw_axis_predicts_the_motion_exactly(joint: SyntheticJoint):
     Without noise, the screw axis that moved the child predicts its handle exactly, from
     any observation on and whatever its scale.
     """
-    handle = Handle(point=np.array([0.2, 0.0, 0.1]))
+    handle = HandlePoint(point=np.array([0.2, 0.0, 0.1]))
 
     errors = PredictionErrors.from_screw_axis(
         screw_axis_entries=2.5 * joint.screw_axis_entries,
@@ -583,7 +632,7 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
         screw_axis_entries=tilted,
         parent_T_child_stack=joint.parent_T_child_stack,
         start=0,
-        handle=Handle(point=np.array([0.0, 0.0, 0.15])),
+        handle=HandlePoint(point=np.array([0.0, 0.0, 0.15])),
     )
 
     assert 0.0 < errors.median_meters < errors.largest_meters
@@ -591,19 +640,39 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
 
 # %% How sure a fit is
 @pytest.mark.parametrize("correlation", [0.0, 0.8])
-def test_still_stretch_correlation_time_of_autoregressive_noise(correlation: float):
+def test_still_stretch_correlation_of_autoregressive_noise(correlation: float):
     r"""
-    Noise each correlated with the one before by :math:`\phi` stays correlated over
-    :math:`(1 + \phi) / (1 - \phi)` observations.
+    Noise at 100 Hz, each value correlated with the one before by :math:`\phi`, stays
+    correlated over :math:`(1 + \phi) / (1 - \phi)` observations of 0.01 s.
     """
     random_numbers = np.random.default_rng(8)
     noise = np.zeros((20_000, 3))
     for index in range(1, len(noise)):
         noise[index] = correlation * noise[index - 1] + random_numbers.normal(size=3)
 
-    assert StillStretch.correlation_time(values=noise) == pytest.approx(
-        (1 + correlation) / (1 - correlation), rel=0.15
-    )
+    assert StillStretch.correlation_seconds(
+        values=noise, seconds_per_observation=0.01
+    ) == pytest.approx(0.01 * (1 + correlation) / (1 - correlation), rel=0.15)
+
+
+def test_still_stretch_counts_slow_correlation_under_white_noise():
+    r"""
+    Half white noise and half noise correlated with the one before by 0.95 stays
+    correlated over :math:`0.5 \cdot 39 + 0.5 = 20` observations, though its correlation
+    at lag one suggests fewer than three. Means over 100 observations count all but
+    :math:`2 \sum_k k \rho_k / 100 = 2 \cdot 190 / 100 = 3.8` of them.
+    """
+    random_numbers = np.random.default_rng(9)
+    slow = np.zeros((40_000, 3))
+    for index in range(1, len(slow)):
+        slow[index] = 0.95 * slow[index - 1] + np.sqrt(
+            1 - 0.95**2
+        ) * random_numbers.normal(size=3)
+    noise = np.sqrt(0.5) * slow + np.sqrt(0.5) * random_numbers.normal(size=slow.shape)
+
+    assert StillStretch.correlation_seconds(
+        values=noise, seconds_per_observation=0.01
+    ) == pytest.approx(0.01 * (20 - 3.8), rel=0.1)
 
 
 def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
@@ -641,12 +710,26 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
         fit=fit,
         error_correlation=EstimatedErrorCorrelation(),
         parent_T_child_stack=stack,
-        handle=Handle(point=np.array([0.0, 0.3, 0.0])),
+        handle=HandlePoint(point=np.array([0.0, 0.3, 0.0])),
         tracker_noise=noise,
     )
 
     assert 0.5 < coverage.inner_share < 0.85
     assert coverage.outer_share > 0.85
+
+
+def test_model_error_is_its_floor_at_the_last_fitted_pose_and_grows_with_travel():
+    """
+    The model error's variance is its floor squared plus the squared share of the
+    distance the handle travelled past the last fitted pose, the same in every
+    direction.
+    """
+    model_error = ScrewModelError(floor_standard_deviation=0.001, travel_share=0.1)
+
+    covariances = model_error.covariances(travel_distances=np.array([0.0, 0.2]))
+
+    assert_allclose(covariances[0], 0.001**2 * np.eye(3))
+    assert_allclose(covariances[1], (0.001**2 + 0.02**2) * np.eye(3))
 
 
 # %% Faked beliefs

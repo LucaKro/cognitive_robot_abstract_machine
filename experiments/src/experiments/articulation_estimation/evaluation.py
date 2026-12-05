@@ -39,11 +39,11 @@ from semantic_digital_twin.articulation_estimation.uncertainty import (
 )
 
 
-# %% the handle
+# %% the handle point
 
 
 @dataclass(kw_only=True)
-class Handle:
+class HandlePoint:
     """
     The point of a child part whose motion a fit is judged by: the farthest from the
     turning axis at mid height for a revolute joint, the foremost in the direction of
@@ -123,7 +123,7 @@ class PredictionErrors:
         screw_axis_entries: npt.NDArray[np.float64],
         parent_T_child_stack: npt.NDArray[np.float64],
         start: int,
-        handle: Handle,
+        handle: HandlePoint,
     ) -> Self:
         r"""
         :param screw_axis_entries: The screw axis :math:`S` that predicts the motion.
@@ -198,6 +198,49 @@ def skew_symmetric_matrices(
 
 
 @dataclass(kw_only=True)
+class ScrewModelError:
+    """
+    How far a real joint's handle strays from the motion along any screw axis, as an
+    isotropic spread that grows with how far the handle travels past the last fitted
+    pose: the play of a hinge, a drawer wobbling in a hand, markers on a flexing part.
+    """
+
+    floor_standard_deviation: float
+    """
+    The spread at the last fitted pose, in meters.
+    """
+
+    travel_share: float
+    """
+    The spread added per meter the handle travels past the last fitted pose.
+    """
+
+    @classmethod
+    def measured_on_rbo(cls, *, kind: JointKind) -> Self:
+        """
+        :return: The model error of the RBO dataset's joints of ``kind``, fitted to the
+            handle coverage of fits without a belief at 10, 25 and 50 % of each motion.
+        """
+        if kind == JointKind.REVOLUTE:
+            return cls(floor_standard_deviation=0.00098, travel_share=0.036)
+        return cls(floor_standard_deviation=0.0235, travel_share=0.016)
+
+    def covariances(
+        self, *, travel_distances: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param travel_distances: How far the handle has travelled past the last fitted
+            pose, shape (n,), in meters.
+        :return: The spread at each, shape (n, 3, 3).
+        """
+        variances = (
+            self.floor_standard_deviation**2
+            + (self.travel_share * travel_distances) ** 2
+        )
+        return variances[:, None, None] * np.eye(3)
+
+
+@dataclass(kw_only=True)
 class SpreadCoverage:
     """
     How often the recorded handle lies within the region around the predicted one that
@@ -250,12 +293,15 @@ class SpreadCoverage:
         fit: ScrewMotionFit,
         error_correlation: ErrorCorrelation,
         parent_T_child_stack: npt.NDArray[np.float64],
-        handle: Handle,
+        handle: HandlePoint,
         tracker_noise: ObservationNoise,
+        model_error: ScrewModelError | None = None,
     ) -> Self:
         """
         :param fit: A fit of the first observations of ``parent_T_child_stack``.
         :param tracker_noise: The noise of each recorded pose.
+        :param model_error: The joint's departure from a screw, added to the spread, if
+            any.
         :return: The coverage of the handles predicted from the fit's last observation on.
         """
         start = len(fit.observations.parent_T_child_stack) - 1
@@ -300,6 +346,13 @@ class SpreadCoverage:
             handle=handle,
             noise=tracker_noise,
         )
+        if model_error is not None:
+            covariance = covariance + model_error.covariances(
+                travel_distances=np.r_[
+                    0.0,
+                    np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1)),
+                ]
+            )
         squared_distances = np.einsum(
             "ni,nij,nj->n", errors, np.linalg.pinv(covariance, hermitian=True), errors
         )
@@ -318,7 +371,7 @@ class SpreadCoverage:
         *,
         poses: npt.NDArray[np.float64],
         start_pose: npt.NDArray[np.float64],
-        handle: Handle,
+        handle: HandlePoint,
         noise: ObservationNoise,
     ) -> npt.NDArray[np.float64]:
         """
@@ -349,7 +402,7 @@ class SpreadCoverage:
 class StillStretch:
     """
     The tracker's noise where the child has not yet started to move: its spread around a
-    slow drift and how many consecutive observations it stays correlated over.
+    slow drift and how long it stays correlated.
     """
 
     observation_count: int
@@ -367,22 +420,29 @@ class StillStretch:
     The spread of the child's orientation, in radians.
     """
 
-    position_correlation_time: float
+    position_correlation_seconds: float
     """
-    The correlation time of the positions, in observations.
+    How long the positions stay correlated, see :meth:`correlation_seconds`.
     """
 
-    orientation_correlation_time: float
+    orientation_correlation_seconds: float
     """
-    The correlation time of the orientations, in observations.
+    How long the orientations stay correlated.
     """
 
     @classproperty
-    def smallest_observation_count(cls) -> int:
+    def batch_seconds(cls) -> float:
         """
-        The fewest observations from which a stretch is measured.
+        The length of the batches whose means :meth:`correlation_seconds` compares.
         """
-        return 100
+        return 1.0
+
+    @classproperty
+    def smallest_batch_count(cls) -> int:
+        """
+        The fewest batches from which a stretch is measured.
+        """
+        return 4
 
     @classproperty
     def largest_motion(cls) -> dict[JointKind, float]:
@@ -391,30 +451,29 @@ class StillStretch:
         """
         return {JointKind.REVOLUTE: float(np.radians(0.5)), JointKind.PRISMATIC: 0.002}
 
-    @classproperty
-    def correlation_end(cls) -> float:
-        """
-        The correlation below which the autocorrelation is no longer summed.
-        """
-        return 0.05
-
     @classmethod
     def from_fit(cls, *, full_fit: FullFit) -> Self | None:
         """
         :return: The stretch before the joint moved :attr:`largest_motion`, or nothing if
-            it is shorter than :attr:`smallest_observation_count`.
+            it lasts fewer than :attr:`smallest_batch_count` batches.
         """
         motion = full_fit.motion
         count = int(
             np.argmax(full_fit.excursion > cls.largest_motion[motion.joint.kind])
         )
-        if count < cls.smallest_observation_count:
+        if count < 2:
+            return None
+        seconds_per_observation = float(np.median(np.diff(motion.times[:count])))
+        if (
+            count * seconds_per_observation
+            < cls.smallest_batch_count * cls.batch_seconds
+        ):
             return None
         stack = motion.observations.parent_T_child_stack[:count]
         rotations = RigidTransform.from_matrix(
             np.linalg.inv(stack[0]) @ stack
         ).as_exp_coords()[:, :3]
-        drift = np.vander(np.arange(count), 3)
+        drift = np.vander(np.arange(count), 2)
         positions, rotations = (
             values - drift @ np.linalg.lstsq(drift, values, rcond=None)[0]
             for values in (stack[:, :3, 3], rotations)
@@ -423,28 +482,30 @@ class StillStretch:
             observation_count=count,
             position_standard_deviation=float(np.sqrt(np.mean(positions**2))),
             orientation_standard_deviation=float(np.sqrt(np.mean(rotations**2))),
-            position_correlation_time=cls.correlation_time(values=positions),
-            orientation_correlation_time=cls.correlation_time(values=rotations),
+            position_correlation_seconds=cls.correlation_seconds(
+                values=positions, seconds_per_observation=seconds_per_observation
+            ),
+            orientation_correlation_seconds=cls.correlation_seconds(
+                values=rotations, seconds_per_observation=seconds_per_observation
+            ),
         )
 
     @classmethod
-    def correlation_time(cls, *, values: npt.NDArray[np.float64]) -> float:
-        """
+    def correlation_seconds(
+        cls, *, values: npt.NDArray[np.float64], seconds_per_observation: float
+    ) -> float:
+        r"""
         :param values: Deviations in the order they were observed, shape (n, 3).
-        :return: One plus twice the summed autocorrelation, up to the lag at which it
-            falls below :attr:`correlation_end`.
+        :return: The summed autocorrelation :math:`1 + 2 \sum_k \rho_k` in seconds,
+            from how much less the means over :attr:`batch_seconds` vary than the values:
+            unlike the correlation at lag one, it counts slowly fading correlation too.
         """
+        batch = max(int(round(cls.batch_seconds / seconds_per_observation)), 1)
         centered = values - values.mean(axis=0)
-        total = np.sum(centered**2)
-        correlations = np.array(
-            [
-                np.sum(centered[lag:] * centered[:-lag]) / total
-                for lag in range(1, len(values) // 2)
-            ]
-        )
-        below = correlations < cls.correlation_end
-        end = int(np.argmax(below)) if np.any(below) else len(correlations)
-        return float(1 + 2 * np.sum(correlations[:end]))
+        batch_count = len(centered) // batch
+        means = centered[: batch_count * batch].reshape(batch_count, batch, -1).mean(1)
+        observations = np.mean(batch * means.var(axis=0, ddof=1) / centered.var(axis=0))
+        return float(observations * seconds_per_observation)
 
 
 # %% fits of whole interactions
@@ -481,6 +542,41 @@ class FullFit:
     """
     The time the last fit took.
     """
+
+    @property
+    def mesh_matches_recording(self) -> bool:
+        """
+        Whether the child's mesh lies where the recording has the part: for a revolute
+        joint, its :class:`HandlePoint` lies no farther from the fitted axis than the
+        diagonal of the mesh's box along its principal axes. Always true for a prismatic
+        joint, whose motion does not locate the part.
+        """
+        if self.motion.joint.kind == JointKind.PRISMATIC:
+            return True
+        first = self.motion.observations.parent_T_child_stack[0]
+        placed = (
+            self.motion.joint.child_mesh.surface_points(
+                count=HandlePoint.surface_point_count
+            )
+            @ first[:3, :3].T
+            + first[:3, 3]
+        )
+        centred = placed - placed.mean(axis=0)
+        principal_axes = np.linalg.svd(centred, full_matrices=False)[2]
+        diagonal = np.linalg.norm(np.ptp(centred @ principal_axes.T, axis=0))
+        rotation, translation = self.screw_axis_entries[:3], self.screw_axis_entries[3:]
+        direction = rotation / np.linalg.norm(rotation)
+        from_axis = (
+            first[:3, :3]
+            @ HandlePoint.from_motion(
+                motion=self.motion, screw_axis_entries=self.screw_axis_entries
+            ).point
+            + first[:3, 3]
+            - np.cross(rotation, translation) / (rotation @ rotation)
+        )
+        return bool(
+            np.linalg.norm(from_axis - (from_axis @ direction) * direction) <= diagonal
+        )
 
     @classmethod
     def from_motion(
@@ -607,13 +703,19 @@ class PartialFitResult:
 
     estimated_correlation_coverage: SpreadCoverage
     """
-    How often its spread holds the recorded handle, with the correlation time estimated
-    from its errors.
+    How often the spread of the same fit with :attr:`RBODataset.tracker_noise` holds the
+    recorded handle, with the correlation time estimated from its errors.
     """
 
     sensor_correlation_coverage: SpreadCoverage
     """
-    The same with the correlation time of the motion capture.
+    The same with the correlation of the motion capture.
+    """
+
+    model_error_coverage: SpreadCoverage
+    """
+    The same with the correlation of the motion capture and the joint kind's
+    :meth:`ScrewModelError.measured_on_rbo` added to the spread.
     """
 
     tracker_noise_prediction_errors: PredictionErrors
@@ -735,7 +837,7 @@ class JointEvaluation:
         :return: The prediction errors of the full fit and of the partial fits.
         """
         motion = self.full_fit.motion
-        handle = Handle.from_motion(
+        handle = HandlePoint.from_motion(
             motion=motion, screw_axis_entries=self.full_fit.screw_axis_entries
         )
         excursion = self.full_fit.excursion
@@ -770,12 +872,12 @@ class JointEvaluation:
         )
 
     def partial_fit_result(
-        self, *, fraction: float, observation_count: int, handle: Handle
+        self, *, fraction: float, observation_count: int, handle: HandlePoint
     ) -> PartialFitResult:
         """
         :return: How well the fit of the first ``observation_count`` observations, with
             the noise the full fit estimated, predicts the handle from its last one on,
-            and how often its spread holds the recorded handle.
+            and how often the spread of that fit with the tracker's noise holds it.
         """
         stack = self.full_fit.motion.observations.parent_T_child_stack
         count = max(observation_count, PoseObservations.required_observation_count)
@@ -785,21 +887,28 @@ class JointEvaluation:
             noise=self.full_fit.noise,
         )
         seconds = time.perf_counter() - start
-        belief_free_fit = ScrewMotionFit.fit(
+        tracker_noise_fit = ScrewMotionFit.fit(
             observations=PoseObservations(parent_T_child_stack=stack[:count]),
             noise=RBODataset.tracker_noise,
         )
         coverages = [
             SpreadCoverage.from_fit(
-                fit=fit,
+                fit=tracker_noise_fit,
                 error_correlation=error_correlation,
                 parent_T_child_stack=stack,
                 handle=handle,
-                tracker_noise=self.full_fit.noise,
+                tracker_noise=RBODataset.tracker_noise,
+                model_error=model_error,
             )
-            for error_correlation in (
-                EstimatedErrorCorrelation(),
-                KnownErrorCorrelation.motion_capture_at_100_hz(),
+            for error_correlation, model_error in (
+                (EstimatedErrorCorrelation(), None),
+                (KnownErrorCorrelation.motion_capture_at_100_hz(), None),
+                (
+                    KnownErrorCorrelation.motion_capture_at_100_hz(),
+                    ScrewModelError.measured_on_rbo(
+                        kind=self.full_fit.motion.joint.kind
+                    ),
+                ),
             )
         ]
         return PartialFitResult(
@@ -807,14 +916,15 @@ class JointEvaluation:
             observation_count=count,
             estimated_correlation_coverage=coverages[0],
             sensor_correlation_coverage=coverages[1],
+            model_error_coverage=coverages[2],
             tracker_noise_prediction_errors=PredictionErrors.from_screw_axis(
-                screw_axis_entries=belief_free_fit.screw_axis.to_np(),
+                screw_axis_entries=tracker_noise_fit.screw_axis.to_np(),
                 parent_T_child_stack=stack,
                 start=count - 1,
                 handle=handle,
             ),
             belief_fits=self.belief_fit_results(
-                belief_free_fit=belief_free_fit, handle=handle
+                belief_free_fit=tracker_noise_fit, handle=handle
             ),
             prediction_errors=PredictionErrors.from_screw_axis(
                 screw_axis_entries=fit.screw_axis.to_np(),
@@ -826,7 +936,7 @@ class JointEvaluation:
         )
 
     def belief_fit_results(
-        self, *, belief_free_fit: ScrewMotionFit, handle: Handle
+        self, *, belief_free_fit: ScrewMotionFit, handle: HandlePoint
     ) -> list[BeliefFitResult]:
         """
         :param belief_free_fit: A fit of the first observations without a belief.
