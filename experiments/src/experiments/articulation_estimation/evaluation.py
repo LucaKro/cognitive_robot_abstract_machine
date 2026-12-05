@@ -42,6 +42,14 @@ class Handle:
     The point in the frame of the child's marker set, shape (3,).
     """
 
+    is_on_part: bool
+    """
+    Whether the child's mesh, where the recording places it, can be the part that turns:
+    the handle lies no farther from the turning axis than the diagonal of the mesh's box
+    along its principal axes. Always true for a prismatic joint, whose motion does not
+    locate the part.
+    """
+
     @classproperty
     def surface_point_count(cls) -> int:
         """
@@ -71,7 +79,9 @@ class Handle:
         if motion.joint.kind == JointKind.PRISMATIC:
             centre = placed.mean(axis=0)
             motion_direction = translation + np.cross(rotation, centre)
-            return cls(point=local[np.argmax(placed @ motion_direction)])
+            return cls(
+                point=local[np.argmax(placed @ motion_direction)], is_on_part=True
+            )
         direction = rotation / np.linalg.norm(rotation)
         axis_point = np.cross(rotation, translation) / (rotation @ rotation)
         along = (placed - placed.mean(axis=0)) @ direction
@@ -80,7 +90,11 @@ class Handle:
         distance = np.linalg.norm(
             relative - np.outer(relative @ direction, direction), axis=1
         )
-        return cls(point=local[np.flatnonzero(middle)[np.argmax(distance[middle])]])
+        index = np.flatnonzero(middle)[np.argmax(distance[middle])]
+        centred = placed - placed.mean(axis=0)
+        principal_axes = np.linalg.svd(centred, full_matrices=False)[2]
+        diagonal = np.linalg.norm(np.ptp(centred @ principal_axes.T, axis=0))
+        return cls(point=local[index], is_on_part=bool(distance[index] <= diagonal))
 
 
 # %% predictions

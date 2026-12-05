@@ -23,6 +23,7 @@ from experiments.articulation_estimation.rbo_dataset import (
 )
 from experiments.articulation_estimation.evaluation import (
     FullFit,
+    Handle,
     JointEvaluation,
     JointMotionResult,
 )
@@ -78,7 +79,9 @@ class RBOExperiment:
 
     def run(self) -> list[JointMotionResult]:
         """
-        :return: The evaluation of every joint motion that moved far enough.
+        :return: The evaluation of every joint motion that moved far enough and whose
+            child mesh the recording places on the moving part, see
+            :attr:`Handle.is_on_part`.
         """
         interactions = [
             interaction
@@ -95,6 +98,9 @@ class RBOExperiment:
                 JointEvaluation(full_fit=fit)
                 for fit in full_fits
                 if fit.excursion[-1] >= self.smallest_excursion[fit.motion.joint.kind]
+                and Handle.from_motion(
+                    motion=fit.motion, screw_axis_entries=fit.screw_axis_entries
+                ).is_on_part
             ]
             return list(pool.imap_unordered(JointEvaluation.evaluate, evaluations))
 
