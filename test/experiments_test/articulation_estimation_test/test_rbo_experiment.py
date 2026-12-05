@@ -33,7 +33,7 @@ from experiments.articulation_estimation.rbo_dataset import (
 )
 from experiments.articulation_estimation.evaluation import (
     FullFit,
-    Handle,
+    HandlePoint,
     PredictionErrors,
 )
 from experiments.articulation_estimation.runner import RBOExperiment
@@ -515,11 +515,13 @@ def test_handle_of_a_door_is_its_far_edge_at_mid_height(tmp_path: Path):
     (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
     joint = revolute_joint()
 
-    handle = Handle.from_motion(
+    handle = HandlePoint.from_motion(
         motion=motion, screw_axis_entries=joint.screw_axis_entries
     )
 
-    surface = motion.joint.child_mesh.surface_points(count=Handle.surface_point_count)
+    surface = motion.joint.child_mesh.surface_points(
+        count=HandlePoint.surface_point_count
+    )
     first = motion.observations.parent_T_child_stack[0]
     placed = surface @ first[:3, :3].T + first[:3, 3]
     handle_placed = first[:3, :3] @ handle.point + first[:3, 3]
@@ -529,23 +531,30 @@ def test_handle_of_a_door_is_its_far_edge_at_mid_height(tmp_path: Path):
     assert abs(handle_placed[2] - placed[:, 2].mean()) <= 0.25 * np.ptp(placed[:, 2])
 
 
-def test_a_door_turning_at_its_edge_is_on_its_part(tmp_path: Path):
+def test_a_door_turning_at_its_edge_matches_its_mesh(tmp_path: Path):
     """
-    A door whose hinge runs along its edge holds its handle within its own extent.
+    A door whose hinge runs along its edge holds its handle within its mesh's extent.
     """
     rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
         interaction_count=1
     )
     (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
+    joint = revolute_joint()
 
-    handle = Handle.from_motion(
-        motion=motion, screw_axis_entries=revolute_joint().screw_axis_entries
+    full_fit = FullFit(
+        motion=motion,
+        noise=ObservationNoise(
+            position_standard_deviation=0.001, orientation_standard_deviation=0.005
+        ),
+        screw_axis_entries=joint.screw_axis_entries,
+        positions=joint.positions,
+        seconds=0.0,
     )
 
-    assert handle.is_on_part
+    assert full_fit.mesh_matches_recording
 
 
-def test_a_hinge_far_from_the_mesh_is_not_on_its_part(tmp_path: Path):
+def test_a_hinge_far_from_the_mesh_does_not_match_it(tmp_path: Path):
     """
     A hinge two meters from the mesh, as a mesh placed on the wrong side of its marker
     set gives, puts the handle farther from the hinge than the mesh is long.
@@ -554,11 +563,18 @@ def test_a_hinge_far_from_the_mesh_is_not_on_its_part(tmp_path: Path):
         interaction_count=1
     )
     (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
-    far_hinge = np.array([0.0, 0.0, 1.0, 0.0, -2.0, 0.0])
 
-    handle = Handle.from_motion(motion=motion, screw_axis_entries=far_hinge)
+    full_fit = FullFit(
+        motion=motion,
+        noise=ObservationNoise(
+            position_standard_deviation=0.001, orientation_standard_deviation=0.005
+        ),
+        screw_axis_entries=np.array([0.0, 0.0, 1.0, 0.0, -2.0, 0.0]),
+        positions=revolute_joint().positions,
+        seconds=0.0,
+    )
 
-    assert not handle.is_on_part
+    assert not full_fit.mesh_matches_recording
 
 
 @pytest.mark.parametrize(
@@ -569,7 +585,7 @@ def test_true_screw_axis_predicts_the_motion_exactly(joint: SyntheticJoint):
     Without noise, the screw axis that moved the child predicts its handle exactly, from
     any observation on and whatever its scale.
     """
-    handle = Handle(point=np.array([0.2, 0.0, 0.1]), is_on_part=True)
+    handle = HandlePoint(point=np.array([0.2, 0.0, 0.1]))
 
     errors = PredictionErrors.from_screw_axis(
         screw_axis_entries=2.5 * joint.screw_axis_entries,
@@ -596,7 +612,7 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
         screw_axis_entries=tilted,
         parent_T_child_stack=joint.parent_T_child_stack,
         start=0,
-        handle=Handle(point=np.array([0.0, 0.0, 0.15]), is_on_part=True),
+        handle=HandlePoint(point=np.array([0.0, 0.0, 0.15])),
     )
 
     assert 0.0 < errors.median_meters < errors.largest_meters

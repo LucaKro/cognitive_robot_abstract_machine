@@ -26,11 +26,11 @@ from semantic_digital_twin.articulation_estimation.observations import (
 )
 
 
-# %% the handle
+# %% the handle point
 
 
 @dataclass(kw_only=True)
-class Handle:
+class HandlePoint:
     """
     The point of a child part whose motion a fit is judged by: the farthest from the
     turning axis at mid height for a revolute joint, the foremost in the direction of
@@ -40,14 +40,6 @@ class Handle:
     point: npt.NDArray[np.float64]
     """
     The point in the frame of the child's marker set, shape (3,).
-    """
-
-    is_on_part: bool
-    """
-    Whether the child's mesh, where the recording places it, can be the part that turns:
-    the handle lies no farther from the turning axis than the diagonal of the mesh's box
-    along its principal axes. Always true for a prismatic joint, whose motion does not
-    locate the part.
     """
 
     @classproperty
@@ -79,9 +71,7 @@ class Handle:
         if motion.joint.kind == JointKind.PRISMATIC:
             centre = placed.mean(axis=0)
             motion_direction = translation + np.cross(rotation, centre)
-            return cls(
-                point=local[np.argmax(placed @ motion_direction)], is_on_part=True
-            )
+            return cls(point=local[np.argmax(placed @ motion_direction)])
         direction = rotation / np.linalg.norm(rotation)
         axis_point = np.cross(rotation, translation) / (rotation @ rotation)
         along = (placed - placed.mean(axis=0)) @ direction
@@ -90,11 +80,7 @@ class Handle:
         distance = np.linalg.norm(
             relative - np.outer(relative @ direction, direction), axis=1
         )
-        index = np.flatnonzero(middle)[np.argmax(distance[middle])]
-        centred = placed - placed.mean(axis=0)
-        principal_axes = np.linalg.svd(centred, full_matrices=False)[2]
-        diagonal = np.linalg.norm(np.ptp(centred @ principal_axes.T, axis=0))
-        return cls(point=local[index], is_on_part=bool(distance[index] <= diagonal))
+        return cls(point=local[np.flatnonzero(middle)[np.argmax(distance[middle])]])
 
 
 # %% predictions
@@ -124,7 +110,7 @@ class PredictionErrors:
         screw_axis_entries: npt.NDArray[np.float64],
         parent_T_child_stack: npt.NDArray[np.float64],
         start: int,
-        handle: Handle,
+        handle: HandlePoint,
     ) -> Self:
         r"""
         :param screw_axis_entries: The screw axis :math:`S` that predicts the motion.
@@ -190,6 +176,41 @@ class FullFit:
     """
     The time the last fit took.
     """
+
+    @property
+    def mesh_matches_recording(self) -> bool:
+        """
+        Whether the child's mesh lies where the recording has the part: for a revolute
+        joint, its :class:`HandlePoint` lies no farther from the fitted axis than the
+        diagonal of the mesh's box along its principal axes. Always true for a prismatic
+        joint, whose motion does not locate the part.
+        """
+        if self.motion.joint.kind == JointKind.PRISMATIC:
+            return True
+        first = self.motion.observations.parent_T_child_stack[0]
+        placed = (
+            self.motion.joint.child_mesh.surface_points(
+                count=HandlePoint.surface_point_count
+            )
+            @ first[:3, :3].T
+            + first[:3, 3]
+        )
+        centred = placed - placed.mean(axis=0)
+        principal_axes = np.linalg.svd(centred, full_matrices=False)[2]
+        diagonal = np.linalg.norm(np.ptp(centred @ principal_axes.T, axis=0))
+        rotation, translation = self.screw_axis_entries[:3], self.screw_axis_entries[3:]
+        direction = rotation / np.linalg.norm(rotation)
+        from_axis = (
+            first[:3, :3]
+            @ HandlePoint.from_motion(
+                motion=self.motion, screw_axis_entries=self.screw_axis_entries
+            ).point
+            + first[:3, 3]
+            - np.cross(rotation, translation) / (rotation @ rotation)
+        )
+        return bool(
+            np.linalg.norm(from_axis - (from_axis @ direction) * direction) <= diagonal
+        )
 
     @classmethod
     def from_motion(
@@ -387,7 +408,7 @@ class JointEvaluation:
         :return: The prediction errors of the full fit and of the partial fits.
         """
         motion = self.full_fit.motion
-        handle = Handle.from_motion(
+        handle = HandlePoint.from_motion(
             motion=motion, screw_axis_entries=self.full_fit.screw_axis_entries
         )
         excursion = self.full_fit.excursion
@@ -421,7 +442,7 @@ class JointEvaluation:
         )
 
     def partial_fit_result(
-        self, *, fraction: float, observation_count: int, handle: Handle
+        self, *, fraction: float, observation_count: int, handle: HandlePoint
     ) -> PartialFitResult:
         """
         :return: How well the fit of the first ``observation_count`` observations, with
