@@ -2,7 +2,7 @@
 
 The [screw motion fit](articulation_estimation.md) predicts where the handle of a real door, lid or
 drawer, recorded by motion capture, goes next. After seeing a tenth of the motion, its median error
-over the rest of the motion is 1.8 cm for hinges and 2.7 cm for slides; after half, 0.54 cm and
+over the rest of the motion is 1.7 cm for hinges and 2.7 cm for slides; after half, 0.54 cm and
 1.0 cm. This page describes the experiment behind these numbers, how to run it, and the other
 estimators measured on the same recordings.
 
@@ -42,7 +42,12 @@ depends on the person moving it. The fit of the whole motion, predicting its own
 screw cannot explain, such as the play of a hinge or markers shaking on a flexible part.
 
 A recording counts only if the joint moved at least 15° or 5 cm in it, since a part that barely
-moves shows little of its axis.
+moves shows little of its axis, and, for a revolute joint, only if its handle lies no farther from
+the axis than the diagonal of the part's mesh. In 20 recordings it does not, as the mesh sits where
+the recording does not have the part: in microwave12 to microwave25 the door's marker set was mounted
+turned by about 180° against microwave06 to microwave11 of the same day, whose object model both
+share, which puts the handle 0.76 m from the hinge of a 0.41 m door; five recordings of the pliers
+and one of the folding rule fail in the same way.
 
 ## The noise
 
@@ -62,17 +67,17 @@ revolute joint and the distance the child's origin travelled for a prismatic one
 median over 25 observations, so that an outlier, which the fit may place whole revolutions away,
 does not count.
 
-| Observations seen | Revolute, 288 motions of 11 objects | Prismatic, 147 motions of 5 objects |
+| Observations seen | Revolute, 268 motions of 11 objects | Prismatic, 147 motions of 5 objects |
 | --- | --- | --- |
-| 10 % of the excursion | 1.79 cm [8.76 cm] | 2.71 cm [11.4 cm] |
-| 25 % | 0.87 cm [4.30 cm] | 2.22 cm [8.17 cm] |
+| 10 % of the excursion | 1.70 cm [8.91 cm] | 2.71 cm [11.4 cm] |
+| 25 % | 0.86 cm [4.19 cm] | 2.22 cm [8.17 cm] |
 | 50 % | 0.54 cm [1.74 cm] | 1.02 cm [6.29 cm] |
-| all | 0.27 cm [0.71 cm] | 0.42 cm [1.17 cm] |
+| all | 0.26 cm [0.71 cm] | 0.42 cm [1.17 cm] |
 
-The largest distance along the rest of the motion, median over the motions, is 5.41 cm, 2.50 cm and
-1.53 cm for revolute joints after 10 %, 25 % and 50 %, and 11.6 cm, 6.83 cm and 2.93 cm for
+The largest distance along the rest of the motion, median over the motions, is 5.12 cm, 2.41 cm and
+1.45 cm for revolute joints after 10 %, 25 % and 50 %, and 11.6 cm, 6.83 cm and 2.93 cm for
 prismatic ones. After 10 %, the median distance is more than 5 cm for 23 % of the revolute and 32 %
-of the prismatic motions; after 50 %, for 5 % and 16 %.
+of the prismatic motions; after 50 %, for 4 % and 16 %.
 
 By object, the median distance after 10 % over the object's motions and the largest of them, and
 the median for the fit of the whole motion:
@@ -84,12 +89,12 @@ the median for the fit of the whole motion:
 | ikea | revolute | 16 | 1.2 cm | 6.1 cm | 0.25 cm |
 | rubikscube | revolute | 27 | 1.3 cm | 12.6 cm | 0.18 cm |
 | tripod | revolute | 20 | 1.9 cm | 11.1 cm | 0.35 cm |
+| pliers | revolute | 20 | 2.0 cm | 12.7 cm | 0.19 cm |
 | book | revolute | 25 | 2.2 cm | 8.9 cm | 0.44 cm |
 | globe | revolute | 25 | 2.4 cm | 10.2 cm | 0.43 cm |
-| pliers | revolute | 25 | 2.7 cm | 12.7 cm | 0.21 cm |
-| microwave | revolute | 25 | 3.1 cm | 8.4 cm | 0.46 cm |
+| microwave | revolute | 11 | 3.5 cm | 8.4 cm | 0.62 cm |
 | laptop | revolute | 24 | 4.2 cm | 28.5 cm | 0.32 cm |
-| foldingrule | revolute | 49 | 5.7 cm | 30.9 cm | 0.30 cm |
+| foldingrule | revolute | 48 | 5.7 cm | 30.9 cm | 0.30 cm |
 | ikeasmall | prismatic | 46 | 1.9 cm | 12.8 cm | 0.28 cm |
 | cabinet | prismatic | 47 | 2.4 cm | 18.6 cm | 0.53 cm |
 | ikea | prismatic | 16 | 2.5 cm | 16.8 cm | 0.56 cm |
@@ -98,8 +103,8 @@ the median for the fit of the whole motion:
 
 ### Time
 
-A fit of a whole motion took a median of 0.36 s and at most 21.4 s, for a motion of 5,631 observations, with six fits
-running at once on a 12-core machine.
+A fit of a whole motion took a median of 0.26 s and at most 17.2 s, for a motion of 5,631
+observations, with four fits running at once on a 12-core machine.
 
 ## How sure the fit is
 
@@ -178,7 +183,8 @@ to the same cost as `least_squares`, and the fifth to 1.1 % above it.
 
 The fit goes on with the lowest start for at most a number of steps, whether or not it has converged.
 A long motion that a screw explains poorly, such as the second joint of the folding rule, can need
-hundreds. All 435 motions, with six fits running at once on a 12-core machine:
+hundreds. All 435 motions, measured before the 20 with a misplaced mesh were left out, with six fits
+running at once on a 12-core machine:
 
 | Step limit | Revolute, all [after 10 %] | Prismatic, all [after 10 %] | Time per fit, median and largest |
 | --- | --- | --- | --- |

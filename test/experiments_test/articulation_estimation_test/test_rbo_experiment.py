@@ -543,6 +543,38 @@ def test_handle_of_a_door_is_its_far_edge_at_mid_height(tmp_path: Path):
     assert abs(handle_placed[2] - placed[:, 2].mean()) <= 0.25 * np.ptp(placed[:, 2])
 
 
+def test_a_door_turning_at_its_edge_is_on_its_part(tmp_path: Path):
+    """
+    A door whose hinge runs along its edge holds its handle within its own extent.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=1
+    )
+    (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
+
+    handle = Handle.from_motion(
+        motion=motion, screw_axis_entries=revolute_joint().screw_axis_entries
+    )
+
+    assert handle.is_on_part
+
+
+def test_a_hinge_far_from_the_mesh_is_not_on_its_part(tmp_path: Path):
+    """
+    A hinge two meters from the mesh, as a mesh placed on the wrong side of its marker
+    set gives, puts the handle farther from the hinge than the mesh is long.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=1
+    )
+    (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
+    far_hinge = np.array([0.0, 0.0, 1.0, 0.0, -2.0, 0.0])
+
+    handle = Handle.from_motion(motion=motion, screw_axis_entries=far_hinge)
+
+    assert not handle.is_on_part
+
+
 @pytest.mark.parametrize(
     "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
 )
@@ -551,7 +583,7 @@ def test_true_screw_axis_predicts_the_motion_exactly(joint: SyntheticJoint):
     Without noise, the screw axis that moved the child predicts its handle exactly, from
     any observation on and whatever its scale.
     """
-    handle = Handle(point=np.array([0.2, 0.0, 0.1]))
+    handle = Handle(point=np.array([0.2, 0.0, 0.1]), is_on_part=True)
 
     errors = PredictionErrors.from_screw_axis(
         screw_axis_entries=2.5 * joint.screw_axis_entries,
@@ -578,7 +610,7 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
         screw_axis_entries=tilted,
         parent_T_child_stack=joint.parent_T_child_stack,
         start=0,
-        handle=Handle(point=np.array([0.0, 0.0, 0.15])),
+        handle=Handle(point=np.array([0.0, 0.0, 0.15]), is_on_part=True),
     )
 
     assert 0.0 < errors.median_meters < errors.largest_meters
