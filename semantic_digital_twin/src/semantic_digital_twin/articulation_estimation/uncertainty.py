@@ -111,8 +111,9 @@ class KnownErrorCorrelation(ErrorCorrelation):
     def motion_capture_at_100_hz(cls) -> Self:
         """
         :return: The correlation of the motion capture of the RBO dataset at 100 Hz,
-            measured by the variance of one-second means in the stretches before a part
-            starts to move: a median of 0.18 s for positions and 0.23 s for orientations.
+            measured by the variance of one-second means in the 27 stretches of at least
+            4 s before a part starts to move: a median of 0.18 s for positions and 0.20 s
+            for orientations.
         """
         return cls(correlation_seconds=0.2, observation_rate=100.0)
 

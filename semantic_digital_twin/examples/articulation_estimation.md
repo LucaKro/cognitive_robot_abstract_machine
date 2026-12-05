@@ -405,12 +405,15 @@ vector and the point is the one closest to the child.
 The covariance starts from the spread the observations' errors leave, through the derivatives of the
 fit. A tracker's errors drift rather than jump, so consecutive observations carry less than independent
 ones, and the covariance grows by their *correlation time*, how many consecutive observations carry
-about as much as one independent observation. Where it comes from is up to the caller:
+about as much as one independent observation: $1 + 2 \sum_k \rho_k$, with $\rho_k$ the correlation of
+errors $k$ observations apart. Where it comes from is up to the caller:
 - `EstimatedErrorCorrelation` estimates it from the fit's own errors as $(1 + \phi) / (1 - \phi)$,
-  with $\phi$ the correlation of each error with the one before;
-- `KnownErrorCorrelation` takes the sensor's, measured where nothing moves.
-  `KnownErrorCorrelation.motion_capture_at_100_hz()` is that of the
-  [recorded motions](articulation_estimation_rbo.md).
+  with $\phi$ the correlation of each error with the one before. That is the sum only if each error
+  is correlated with the one before and with nothing else; for noise that is partly white and partly
+  correlated over many observations, it is several times too short.
+- `KnownErrorCorrelation` takes the sensor's, in seconds, measured where nothing moves, and the rate at
+  which the observations arrive. `KnownErrorCorrelation.motion_capture_at_100_hz()` is that of the
+  [recorded motions](articulation_estimation_rbo.md): 0.2 s, or 20 observations at 100 Hz.
 
 ```{code-cell} ipython3
 door_line_with_known_correlation = door_fit.axis_line_estimate(
@@ -420,8 +423,9 @@ door_line_with_known_correlation = door_fit.axis_line_estimate(
 
 The covariance assumes that the child moves along one screw axis and that only the observations err. A
 real joint is not an exact screw: a hinge has play, and the parts flex. On
-[recorded motions](articulation_estimation_rbo.md#how-sure-the-fit-is) the covariance is therefore
-several times too small, and it is not calibrated for that.
+[recorded motions](articulation_estimation_rbo.md#how-sure-the-fit-is) the covariance alone is
+therefore several times too small; the experiment adds the joint's departure from a screw, measured
+there, to the spread of each prediction instead of scaling the covariance.
 
 [Estimating connections from recorded motions](articulation_estimation_rbo.md) measures how well the
 fit predicts the motion of real parts recorded by motion capture, and compares it with other

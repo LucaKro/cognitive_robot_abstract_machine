@@ -109,28 +109,43 @@ observations, with four fits running at once on a 12-core machine.
 ## How sure the fit is
 
 The [uncertainty of a fit](articulation_estimation.md#how-sure-the-fit-is) is the covariance of its
-screw axis. The experiment carries it to the handle that each partial fit predicts over the rest of the
-motion, and adds the tracker noise of the pose the prediction starts from and of each recorded pose,
-with the noise the full fit estimates. For a calibrated spread, the recorded handle lies within the
-region it predicts 68 % of the time, and within the region of about two standard deviations 95 % of the
-time. The share of later observations in which it does, averaged over the motions, the second region in
-brackets:
+screw axis. The experiment fits the same observations again with one noise level for the whole
+dataset, 0.53 mm and 6.7 mrad (the median the full fits estimate), as a robot would assume for its
+sensor, carries the covariance to the handle point that the fit predicts over the rest of the motion,
+and adds the tracker noise of the pose the prediction starts from and of each recorded pose. For a
+calibrated spread, the recorded handle lies within the region it predicts 68 % of the time, and within
+the region of about two standard deviations 95 % of the time. The share of later observations in which
+it does, averaged over the motions, the second region in brackets:
 
-| Share of the excursion | Revolute, correlation from the errors | Revolute, correlation of the tracker | Prismatic, from the errors | Prismatic, of the tracker |
-| --- | --- | --- | --- | --- |
-| 10 % | 18 % [33 %] | 16 % [30 %] | 9 % [14 %] | 11 % [17 %] |
-| 25 % | 26 % [44 %] | 22 % [37 %] | 13 % [25 %] | 15 % [25 %] |
-| 50 % | 31 % [50 %] | 27 % [45 %] | 20 % [35 %] | 19 % [35 %] |
+| Share of the excursion | Correlation from the errors | Correlation of the tracker | The same, with the model error |
+| --- | --- | --- | --- |
+| Revolute, 10 % | 17 % [30 %] | 25 % [42 %] | 58 % [69 %] |
+| 25 % | 23 % [38 %] | 27 % [44 %] | 73 % [83 %] |
+| 50 % | 25 % [42 %] | 27 % [45 %] | 80 % [88 %] |
+| Prismatic, 10 % | 12 % [19 %] | 19 % [28 %] | 65 % [74 %] |
+| 25 % | 21 % [34 %] | 32 % [44 %] | 74 % [83 %] |
+| 50 % | 27 % [43 %] | 36 % [53 %] | 86 % [92 %] |
 
-The spread is several times too small for both kinds, whichever correlation it assumes: it holds only
-what the tracker's noise explains, while a real joint is not an exact screw. It is not calibrated for
-that here.
+The covariance alone is several times too small for both kinds, whichever correlation it assumes: it
+holds only what the tracker's noise explains, while a real joint is not an exact screw. Scaling it up
+does not fix that for slides: no single factor brings them near 68 % at all three shares. The
+experiment instead adds a *model error* to the spread of each predicted handle point, the same in every
+direction, with a variance of $\sigma_0^2 + (s\,d)^2$ for a handle that has travelled $d$ past the
+last fitted pose (`ScrewModelError`). Fitted to these coverages at the three shares, it is about
+1 mm + 3.6 % of the travel for hinges, the play of a hinge growing with the lever, and 23.5 mm + 1.6 %
+for slides, which a hand moves with wobble. With each object held out of the fit, the parameters
+change little (hinges 0–2 mm and 2.8–4.7 %, slides 18–31 mm), and the coverage, pooled over the
+predicted points, is 61 %, 77 % and 83 % [69 %, 86 % and 90 %] for hinges and 71 %, 80 % and 90 %
+[79 %, 89 % and 95 %] for slides. It is too small early and too large late, and the 95 % region holds
+less than it should: the errors have heavier tails than a normal distribution.
 
-The tracker's own noise is measured where a part stands still for at least 100 observations before it
-moves, in 215 revolute and 96 prismatic motions: a spread of 0.33 mm and 3.5 mrad around a slow drift,
-correlated over a median of 5.3 observations for positions and 6.0 for orientations, which
-`KnownErrorCorrelation.motion_capture_at_100_hz()` takes. For revolute joints, that spread is about half
-of the noise the full fit estimates from its errors, the rest being the motion's departure from a screw.
+The tracker's own noise is measured where a part stands still for at least 4 s before it moves, in 12
+revolute and 15 prismatic motions: correlated over a median of 0.18 s for positions and 0.20 s for
+orientations, from how much less the means over one second vary than the single observations, which
+`KnownErrorCorrelation.motion_capture_at_100_hz()` takes as 0.2 s. The correlation at lag one, which
+`EstimatedErrorCorrelation` uses, suggests a median of 0.04 s on the 346 stretches of at least 1 s: it
+misses the part of the noise that fades slowly. Means over one second still miss a little of that part
+themselves.
 
 ## Running it
 
