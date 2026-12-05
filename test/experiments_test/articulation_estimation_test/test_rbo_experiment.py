@@ -705,7 +705,7 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
         fit=fit,
         error_correlation=EstimatedErrorCorrelation(),
         parent_T_child_stack=stack,
-        handle=Handle(point=np.array([0.0, 0.3, 0.0]), is_on_part=True),
+        handle=HandlePoint(point=np.array([0.0, 0.3, 0.0])),
         tracker_noise=noise,
     )
 

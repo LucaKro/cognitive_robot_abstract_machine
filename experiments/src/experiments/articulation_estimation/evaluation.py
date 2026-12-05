@@ -290,7 +290,7 @@ class SpreadCoverage:
         fit: ScrewMotionFit,
         error_correlation: ErrorCorrelation,
         parent_T_child_stack: npt.NDArray[np.float64],
-        handle: Handle,
+        handle: HandlePoint,
         tracker_noise: ObservationNoise,
         model_error: ScrewModelError | None = None,
     ) -> Self:
@@ -368,7 +368,7 @@ class SpreadCoverage:
         *,
         poses: npt.NDArray[np.float64],
         start_pose: npt.NDArray[np.float64],
-        handle: Handle,
+        handle: HandlePoint,
         noise: ObservationNoise,
     ) -> npt.NDArray[np.float64]:
         """
