@@ -35,6 +35,7 @@ from experiments.articulation_estimation.evaluation import (
     FullFit,
     Handle,
     PredictionErrors,
+    ScrewModelError,
     SpreadCoverage,
     StillStretch,
 )
@@ -618,19 +619,39 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
 
 # %% How sure a fit is
 @pytest.mark.parametrize("correlation", [0.0, 0.8])
-def test_still_stretch_correlation_time_of_autoregressive_noise(correlation: float):
+def test_still_stretch_correlation_of_autoregressive_noise(correlation: float):
     r"""
-    Noise each correlated with the one before by :math:`\phi` stays correlated over
-    :math:`(1 + \phi) / (1 - \phi)` observations.
+    Noise at 100 Hz, each value correlated with the one before by :math:`\phi`, stays
+    correlated over :math:`(1 + \phi) / (1 - \phi)` observations of 0.01 s.
     """
     random_numbers = np.random.default_rng(8)
     noise = np.zeros((20_000, 3))
     for index in range(1, len(noise)):
         noise[index] = correlation * noise[index - 1] + random_numbers.normal(size=3)
 
-    assert StillStretch.correlation_time(values=noise) == pytest.approx(
-        (1 + correlation) / (1 - correlation), rel=0.15
-    )
+    assert StillStretch.correlation_seconds(
+        values=noise, seconds_per_observation=0.01
+    ) == pytest.approx(0.01 * (1 + correlation) / (1 - correlation), rel=0.15)
+
+
+def test_still_stretch_counts_slow_correlation_under_white_noise():
+    r"""
+    Half white noise and half noise correlated with the one before by 0.95 stays
+    correlated over :math:`0.5 \cdot 39 + 0.5 = 20` observations, though its correlation
+    at lag one suggests fewer than three. Means over 100 observations count all but
+    :math:`2 \sum_k k \rho_k / 100 = 2 \cdot 190 / 100 = 3.8` of them.
+    """
+    random_numbers = np.random.default_rng(9)
+    slow = np.zeros((40_000, 3))
+    for index in range(1, len(slow)):
+        slow[index] = 0.95 * slow[index - 1] + np.sqrt(
+            1 - 0.95**2
+        ) * random_numbers.normal(size=3)
+    noise = np.sqrt(0.5) * slow + np.sqrt(0.5) * random_numbers.normal(size=slow.shape)
+
+    assert StillStretch.correlation_seconds(
+        values=noise, seconds_per_observation=0.01
+    ) == pytest.approx(0.01 * (20 - 3.8), rel=0.1)
 
 
 def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
@@ -668,9 +689,23 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
         fit=fit,
         error_correlation=EstimatedErrorCorrelation(),
         parent_T_child_stack=stack,
-        handle=Handle(point=np.array([0.0, 0.3, 0.0])),
+        handle=Handle(point=np.array([0.0, 0.3, 0.0]), is_on_part=True),
         tracker_noise=noise,
     )
 
     assert 0.5 < coverage.inner_share < 0.85
     assert coverage.outer_share > 0.85
+
+
+def test_model_error_is_its_floor_at_the_last_fitted_pose_and_grows_with_travel():
+    """
+    The model error's variance is its floor squared plus the squared share of the
+    distance the handle travelled past the last fitted pose, the same in every
+    direction.
+    """
+    model_error = ScrewModelError(floor_standard_deviation=0.001, travel_share=0.1)
+
+    covariances = model_error.covariances(travel_distances=np.array([0.0, 0.2]))
+
+    assert_allclose(covariances[0], 0.001**2 * np.eye(3))
+    assert_allclose(covariances[1], (0.001**2 + 0.02**2) * np.eye(3))

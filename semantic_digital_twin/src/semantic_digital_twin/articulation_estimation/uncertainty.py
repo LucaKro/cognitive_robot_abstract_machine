@@ -89,25 +89,32 @@ class EstimatedErrorCorrelation(ErrorCorrelation):
 @dataclass(kw_only=True)
 class KnownErrorCorrelation(ErrorCorrelation):
     """
-    The correlation time of the sensor's noise, measured where nothing moves.
+    The correlation of the sensor's noise, measured where nothing moves, and the rate at
+    which the observations arrive.
     """
 
-    sensor_correlation_time: float
+    correlation_seconds: float
     """
-    The correlation time in observations.
+    How long the sensor's noise stays correlated: the summed autocorrelation, in
+    seconds.
+    """
+
+    observation_rate: float
+    """
+    How many observations arrive per second.
     """
 
     def correlation_time(self, *, errors: npt.NDArray[np.float64]) -> float:
-        return self.sensor_correlation_time
+        return max(self.correlation_seconds * self.observation_rate, 1.0)
 
     @classmethod
     def motion_capture_at_100_hz(cls) -> Self:
         """
         :return: The correlation of the motion capture of the RBO dataset at 100 Hz,
-            measured in the stretches before a part starts to move: a median of 5.3
-            observations for positions and 6.0 for orientations.
+            measured by the variance of one-second means in the stretches before a part
+            starts to move: a median of 0.18 s for positions and 0.23 s for orientations.
         """
-        return cls(sensor_correlation_time=6.0)
+        return cls(correlation_seconds=0.2, observation_rate=100.0)
 
 
 # %% The covariance of the shared numbers
