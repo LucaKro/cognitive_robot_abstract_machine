@@ -157,7 +157,8 @@ could make it, without the motion it is tested on:
   marker set was mounted turned against the earlier recordings of the same day. Its spreads are how
   far two such recordings' axes lie apart, the median as the spread of a two-dimensional normal error:
   1.5° and 2.6 mm for hinges, 2.15° for slides, 1 mm per radian of pitch; a slide may turn by
-  0.02 rad per meter, chosen from 0.02, 0.05, 0.15 and 0.5 with each object held out;
+  0.02 rad per meter, chosen from 0.02, 0.05, 0.15 and 0.5 with each object held out by how well
+  the [sets of competing beliefs](#competing-beliefs) predict the handle;
 - **off**: that axis turned by 5°, 10° or 20° and, for a hinge, moved by 2, 5 or 10 cm, held with the
   same spreads: as confident as a belief from another recording, but wrong;
 - **wrong kind**: of the box around the part's mesh at the first pose, along its principal axes, the
@@ -193,34 +194,65 @@ whole motion: a single belief is only safe among alternatives the observations c
 
 ## Competing beliefs
 
-[Competing beliefs](articulation_estimation.md#competing-beliefs) make a belief safe. Each set holds the
-faked belief the twin favors and a vague alternative of the other kind, believed to within 10° and 10 cm:
-a belief of the wrong kind competes with the right axis, a right or an off one with the wrong kind. The
-set is updated every 10 observations, at 10 Hz, as the motion arrives, and its most likely hypothesis
-predicts the handle from the latest observation. The distance at a tenth of the excursion, median [90th
-percentile], and how often the most likely hypothesis is of the right kind:
+[Competing beliefs](articulation_estimation.md#competing-beliefs) make a belief safe. Each set holds one
+of the beliefs above, favored at even odds against all alternatives together, and as alternatives the
+twelve hinges along the edges of the box around the part's mesh and the three slides along its axes, the
+rest of the odds shared equally. Their spreads are how far the nearest edge or axis lies from the
+joints: 3.9° and 1.75 cm for hinges, 3.6° for slides. Every hypothesis counts its belief as much as the
+motion capture's correlation time at the stride it fits, 0.2 s; the evenness of the odds was set, not
+chosen on these results. The set is updated every 10 observations, at 10 Hz, as the motion arrives,
+and its most probable hypothesis predicts the handle from the latest observation. The distance, median
+[90th percentile] and the share more than 5 cm off, with the favored belief alone and in its set, then
+how often the set's most probable hypothesis is of the right kind and the favored belief's median
+probability, at 10 %, 25 % and 50 % of the excursion:
 
-| Favored belief | Factor 3 | 10 | 30 | 100 |
+| Favored belief | | 10 % | 25 % | 50 % |
 | --- | --- | --- | --- | --- |
-| Revolute, none | 1.94 cm [8.7 cm] | | | |
-| Revolute, right | 0.88 cm [4.0 cm] 98 % | 0.72 cm [2.3 cm] 99 % | 0.61 cm [1.8 cm] 98 % | 0.49 cm [1.3 cm] 98 % |
-| Revolute, off | 1.24 cm [5.8 cm] 99 % | 1.25 cm [4.8 cm] 98 % | 1.58 cm [5.4 cm] 94 % | 2.64 cm [9.9 cm] 83 % |
-| Revolute, wrong kind | 1.14 cm [5.8 cm] 99 % | 0.89 cm [3.5 cm] 100 % | 0.74 cm [2.4 cm] 99 % | 0.63 cm [1.9 cm] 98 % |
-| Prismatic, none | 2.64 cm [11.4 cm] | | | |
-| Prismatic, right | 0.90 cm [7.1 cm] 65 % | 0.65 cm [4.1 cm] 80 % | 0.54 cm [3.2 cm] 85 % | 0.45 cm [2.4 cm] 89 % |
-| Prismatic, off | 1.15 cm [7.1 cm] 66 % | 1.08 cm [4.5 cm] 78 % | 1.16 cm [4.2 cm] 79 % | 1.21 cm [4.2 cm] 81 % |
-| Prismatic, wrong kind | 0.85 cm [3.7 cm] 89 % | 0.70 cm [3.1 cm] 91 % | 0.57 cm [2.3 cm] 90 % | 0.45 cm [2.4 cm] 90 % |
+| Revolute, none | | 1.93 cm [9.0 cm] 25 % | 0.93 cm [4.5 cm] 9 % | 0.57 cm [1.8 cm] 6 % |
+| from another recording | alone | 0.65 cm [4.9 cm] 10 % | 0.61 cm [2.2 cm] 4 % | 0.44 cm [1.4 cm] 1 % |
+| | set | 0.80 cm [6.0 cm] 14 % | 0.62 cm [3.3 cm] 6 % | 0.49 cm [1.5 cm] 3 % |
+| | kind, probability | 100 %, 0.95 | 99 %, 0.99 | 100 %, 1.00 |
+| off, 5° and 2 cm | alone | 1.36 cm [5.2 cm] 11 % | 0.84 cm [2.7 cm] 4 % | 0.52 cm [1.3 cm] 1 % |
+| | set | 1.26 cm [6.5 cm] 15 % | 0.80 cm [3.8 cm] 7 % | 0.57 cm [1.5 cm] 2 % |
+| | kind, probability | 100 %, 0.04 | 99 %, 0.00 | 100 %, 0.00 |
+| off, 10° and 5 cm | alone | 2.40 cm [7.7 cm] 22 % | 1.14 cm [3.8 cm] 5 % | 0.63 cm [1.5 cm] 2 % |
+| | set | 1.56 cm [7.2 cm] 18 % | 0.87 cm [3.8 cm] 7 % | 0.60 cm [1.6 cm] 3 % |
+| | kind, probability | 100 %, 0.00 | 100 %, 0.00 | 100 %, 0.00 |
+| off, 20° and 10 cm | alone | 3.94 cm [11.1 cm] 39 % | 1.33 cm [4.9 cm] 10 % | 0.63 cm [1.6 cm] 2 % |
+| | set | 1.68 cm [7.8 cm] 21 % | 0.86 cm [3.8 cm] 7 % | 0.58 cm [1.6 cm] 4 % |
+| | kind, probability | 100 %, 0.00 | 99 %, 0.00 | 99 %, 0.00 |
+| wrong kind | alone | 6.82 cm [22.2 cm] 62 % | 1.66 cm [9.8 cm] 23 % | 0.69 cm [2.5 cm] 5 % |
+| | set | 1.62 cm [7.7 cm] 21 % | 0.87 cm [4.3 cm] 8 % | 0.59 cm [1.6 cm] 4 % |
+| | kind, probability | 98 %, 0.00 | 98 %, 0.00 | 99 %, 0.00 |
+| Prismatic, none | | 2.62 cm [12.4 cm] 30 % | 1.88 cm [9.0 cm] 21 % | 0.94 cm [7.0 cm] 15 % |
+| from another recording | alone | 0.82 cm [4.0 cm] 7 % | 0.65 cm [3.5 cm] 7 % | 0.47 cm [2.4 cm] 6 % |
+| | set | 1.09 cm [7.2 cm] 13 % | 0.64 cm [5.1 cm] 11 % | 0.49 cm [3.0 cm] 7 % |
+| | kind, probability | 69 %, 0.80 | 81 %, 0.94 | 90 %, 0.97 |
+| off, 5° | alone | 0.97 cm [4.0 cm] 6 % | 0.68 cm [2.4 cm] 6 % | 0.47 cm [2.2 cm] 6 % |
+| | set | 1.10 cm [7.1 cm] 12 % | 0.64 cm [5.1 cm] 11 % | 0.51 cm [3.0 cm] 7 % |
+| | kind, probability | 70 %, 0.38 | 81 %, 0.54 | 90 %, 0.67 |
+| off, 10° | alone | 1.36 cm [4.1 cm] 7 % | 0.73 cm [2.1 cm] 6 % | 0.48 cm [2.6 cm] 6 % |
+| | set | 1.34 cm [7.9 cm] 14 % | 0.65 cm [4.6 cm] 9 % | 0.51 cm [3.1 cm] 7 % |
+| | kind, probability | 68 %, 0.03 | 82 %, 0.03 | 90 %, 0.02 |
+| off, 20° | alone | 1.85 cm [5.2 cm] 11 % | 0.88 cm [3.4 cm] 7 % | 0.48 cm [2.5 cm] 6 % |
+| | set | 1.20 cm [7.3 cm] 13 % | 0.65 cm [5.2 cm] 11 % | 0.50 cm [3.0 cm] 7 % |
+| | kind, probability | 68 %, 0.00 | 80 %, 0.00 | 89 %, 0.00 |
+| wrong kind | alone | 3.67 cm [13.2 cm] 39 % | 3.62 cm [10.4 cm] 35 % | 2.35 cm [6.8 cm] 17 % |
+| | set | 1.20 cm [8.0 cm] 15 % | 0.65 cm [5.9 cm] 13 % | 0.50 cm [3.8 cm] 8 % |
+| | kind, probability | 65 %, 0.00 | 77 %, 0.00 | 88 %, 0.00 |
 
-A belief of the wrong kind, which alone left hinges 6.20 cm off at factor 10, costs the set almost
-nothing: at factor 10, the right kind wins in 91–100 % of the motions at a tenth of the excursion, and by half of it in
-95–100 %. A right belief keeps improving with the factor, but it is the axis of the whole motion's fit,
-so trusting it more is bound to look better. A belief that is off shows what trusting too much costs:
-for hinges, its set is best at factors 3 and 10 and worse from 30 on. `PriorWeight.motion_capture()`
-therefore takes 10. Slides remain the weak case: early in a motion, the vague hinge explains a short
-slide that turns slightly about as well, and wins in a fifth of the slides with a right belief at a tenth
-of the excursion.
+A set gives up a belief the observations contradict: one of the wrong kind or 10° off ends with a
+probability near zero, and the set predicts the handle from its alternatives, the wrong kind's 6.82 cm
+for hinges becoming 1.62 cm, about as far as with a belief 10° off (1.56 cm). That safety costs a right belief a little early in the
+motion, 0.80 cm instead of 0.65 cm for hinges and 1.09 cm instead of 0.82 cm for slides, when an
+alternative of the box explains the first observations about as well. Hinges are told apart from slides
+in 98–100 % of the motions from a tenth of the excursion on. Slides remain the weak case: an edge hinge
+of the box explains a short slide that turns slightly about as well, and wins in about a third of them
+at a tenth of the excursion and a tenth at half of it, whatever the favored belief.
 
-An update of a set of two took a median of 3.9 ms and at most 76 ms, with six motions running at once.
+An update of a set of 16 took a median of 45 ms, 77 ms at the 90th percentile, 118 ms at the 99th and at
+most 620 ms, with three motions running at once; 2.8 % of the updates took longer than the 100 ms
+between two updates at 10 Hz.
 
 ## Running it
 
