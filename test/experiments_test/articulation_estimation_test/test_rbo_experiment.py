@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import tarfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -39,7 +39,11 @@ from experiments.articulation_estimation.evaluation import (
     SpreadCoverage,
     StillStretch,
 )
-from experiments.articulation_estimation.beliefs import BeliefCondition, FakedBelief
+from experiments.articulation_estimation.beliefs import (
+    BeliefCondition,
+    JointBelief,
+    PartBoundingBox,
+)
 from experiments.articulation_estimation.runner import RBOExperiment
 from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
 from semantic_digital_twin.articulation_estimation.observations import (
@@ -515,11 +519,14 @@ def test_experiment_recovers_a_joint_recorded_three_times(
             for coverage in (
                 partial_fit.estimated_correlation_coverage,
                 partial_fit.sensor_correlation_coverage,
+                partial_fit.model_error_coverage,
             ):
                 assert 0.0 <= coverage.inner_share <= coverage.outer_share <= 1.0
-            assert len(partial_fit.belief_fits) == 3 * 4
+            assert {fit.condition for fit in partial_fit.belief_fits} == set(
+                BeliefCondition
+            )
             for belief_fit in partial_fit.belief_fits:
-                if belief_fit.condition == BeliefCondition.RIGHT:
+                if belief_fit.condition == BeliefCondition.OTHER_RECORDING:
                     assert belief_fit.prediction_errors.median_meters < 0.01
 
 
@@ -732,29 +739,64 @@ def test_model_error_is_its_floor_at_the_last_fitted_pose_and_grows_with_travel(
     assert_allclose(covariances[1], (0.001**2 + 0.02**2) * np.eye(3))
 
 
-# %% Faked beliefs
-def belief_of(*, joint: SyntheticJoint, condition: BeliefCondition) -> FakedBelief:
+# %% Beliefs from another recording
+def unit_cube_box() -> PartBoundingBox:
     """
-    :return: The belief of ``condition`` about ``joint``, made from its true screw axis,
-        with its handle at (0.2, 0.3, 0.1) in the parent frame.
+    :return: The box of the corners of a unit cube centred at the origin.
     """
-    return FakedBelief.from_screw_axis(
+    corners = np.array(
+        [[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)]
+    )
+    return PartBoundingBox.from_points(points=corners)
+
+
+def belief_of(
+    *, joint: SyntheticJoint, condition: BeliefCondition, off_angle: float = 0.0
+) -> JointBelief:
+    """
+    :return: The belief of ``condition`` made from ``joint``'s true screw axis as another
+        recording's, with its handle point at (0.2, 0.3, 0.1) and a unit cube's box.
+    """
+    return JointBelief.from_other_recording(
         condition=condition,
         kind=joint.kind,
         screw_axis_entries=joint.screw_axis_entries,
         handle_point=np.array([0.2, 0.3, 0.1]),
+        bounding_box=unit_cube_box(),
+        off_angle=off_angle,
+        off_distance=0.05,
         random_numbers=np.random.default_rng(10),
     )
+
+
+def test_a_box_gives_a_hinge_on_each_edge_and_a_slide_along_each_axis():
+    """
+    A box has twelve edges to turn about and three axes to slide along; each edge
+    hinge's line runs through two of its corners.
+    """
+    box = unit_cube_box()
+
+    hinges = box.edge_hinges
+
+    assert len(hinges) == 12
+    assert len(box.axis_slides) == 3
+    for hinge in hinges:
+        entries = np.asarray(hinge.to_np(), dtype=float).ravel()[:6]
+        point = np.cross(entries[:3], entries[3:])
+        assert_allclose(np.abs(point[np.abs(entries[:3]) < 0.5]), 0.5, atol=1e-9)
 
 
 @pytest.mark.parametrize(
     "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
 )
-def test_a_right_belief_costs_nothing_at_the_true_axis(joint: SyntheticJoint):
+def test_a_belief_from_another_recording_costs_nothing_at_its_axis(
+    joint: SyntheticJoint,
+):
     """
-    A right belief is made from the axis it is about.
+    A belief from another recording is that recording's axis, of the same kind.
     """
-    belief = belief_of(joint=joint, condition=BeliefCondition.RIGHT)
+    belief = belief_of(joint=joint, condition=BeliefCondition.OTHER_RECORDING)
+
     assert belief.prior.is_revolute is (joint.kind == JointKind.REVOLUTE)
     assert belief.prior.cost(
         screw_axis_entries=joint.screw_axis_entries,
@@ -767,30 +809,87 @@ def test_a_right_belief_costs_nothing_at_the_true_axis(joint: SyntheticJoint):
 )
 def test_a_belief_that_is_off_is_turned_by_its_angle(joint: SyntheticJoint):
     """
-    A belief that is off points :attr:`FakedBelief.off_angle` away from the true one.
+    A belief that is off points its angle away from the other recording's axis.
     """
-    right = belief_of(joint=joint, condition=BeliefCondition.RIGHT).prior.direction
-    off = belief_of(joint=joint, condition=BeliefCondition.OFF).prior.direction
+    off_angle = np.radians(10.0)
+    right = belief_of(
+        joint=joint, condition=BeliefCondition.OTHER_RECORDING
+    ).prior.direction
+    off = belief_of(
+        joint=joint, condition=BeliefCondition.OFF, off_angle=off_angle
+    ).prior.direction
+
     assert np.arccos(np.clip(right @ off, -1.0, 1.0)) == pytest.approx(
-        FakedBelief.off_angle, abs=1e-9
+        off_angle, abs=1e-9
     )
 
 
 @pytest.mark.parametrize(
     "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
 )
-def test_a_wrong_belief_starts_the_handle_the_same_way(joint: SyntheticJoint):
+def test_a_wrong_belief_is_the_box_candidate_moving_the_handle_most_alike(
+    joint: SyntheticJoint,
+):
     """
-    A belief of the wrong kind moves the handle at first as the true joint does.
+    A belief of the wrong kind is the candidate of the box, of the other kind, that
+    starts the handle point moving most nearly as the other recording's axis does.
     """
     handle_point = np.array([0.2, 0.3, 0.1])
-    wrong = belief_of(joint=joint, condition=BeliefCondition.WRONG_KIND).prior
-    assert wrong.is_revolute is (joint.kind == JointKind.PRISMATIC)
-    true_velocity = joint.screw_axis_entries[3:] + np.cross(
-        joint.screw_axis_entries[:3], handle_point
+    entries = joint.screw_axis_entries
+    velocity = entries[3:] + np.cross(entries[:3], handle_point)
+    motion_direction = velocity / np.linalg.norm(velocity)
+    box = unit_cube_box()
+    candidates = (
+        box.axis_slides if joint.kind == JointKind.REVOLUTE else box.edge_hinges
     )
-    entries = wrong.screw_axis_entries
-    wrong_velocity = entries[3:] + np.cross(entries[:3], handle_point)
-    assert abs(true_velocity @ wrong_velocity) / (
-        np.linalg.norm(true_velocity) * np.linalg.norm(wrong_velocity)
-    ) == pytest.approx(1.0, abs=1e-9)
+
+    wrong = belief_of(joint=joint, condition=BeliefCondition.WRONG_KIND).prior
+
+    assert wrong.is_revolute is (joint.kind == JointKind.PRISMATIC)
+    assert JointBelief.alignment(
+        screw_axis=wrong.screw_axis,
+        handle_point=handle_point,
+        motion_direction=motion_direction,
+    ) == pytest.approx(
+        max(
+            JointBelief.alignment(
+                screw_axis=candidate,
+                handle_point=handle_point,
+                motion_direction=motion_direction,
+            )
+            for candidate in candidates
+        )
+    )
+
+
+def test_recordings_of_the_same_joint_share_frames_unless_a_marker_set_moved(
+    tmp_path: Path,
+):
+    """
+    Two recordings of the same door pass through each other's first pose; with the
+    child's marker set 10 cm further along the door, they no longer do.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=2
+    )
+    first, second = [
+        FullFit.from_motion(
+            motion=rbo.joint_motions(interaction=interaction)[0],
+            initial_noise=ObservationNoise(
+                position_standard_deviation=0.001, orientation_standard_deviation=0.005
+            ),
+        )
+        for interaction in rbo.interactions
+    ]
+    moved_stack = second.motion.observations.parent_T_child_stack.copy()
+    moved_stack[:, :3, 3] += moved_stack[:, :3, 0] * 0.1
+    moved = replace(
+        second,
+        motion=replace(
+            second.motion,
+            observations=PoseObservations(parent_T_child_stack=moved_stack),
+        ),
+    )
+
+    assert first.shares_frames_with(other=second)
+    assert not first.shares_frames_with(other=moved)

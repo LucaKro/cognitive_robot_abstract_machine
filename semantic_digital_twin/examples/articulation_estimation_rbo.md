@@ -149,40 +149,47 @@ themselves.
 
 ## With a belief
 
-A [belief about the joint](articulation_estimation.md#a-belief-about-the-joint) is faked from the fit of
-the whole motion, in three conditions:
-- **right**: its axis, believed to within 5° and 5 cm;
-- **off**: that axis turned by 10° and, for a hinge, moved by 10 cm, believed to within 10° and 10 cm;
-- **wrong kind**: for a hinge, a slide along the handle's first direction of motion; for a slide, a hinge
-  30 cm from the handle that starts it moving the same way, believed to within 5° and 5 cm.
+A [belief about the joint](articulation_estimation.md#a-belief-about-the-joint) is made, as a twin
+could make it, without the motion it is tested on:
+- **from another recording**: the axis of the fit of another recording of the same joint, drawn at
+  random among those whose child passes within 2 cm and 3° of this motion's first pose. Only then do
+  both recordings have their marker sets in the same places: in microwave12 to microwave25 the door's
+  marker set was mounted turned against the earlier recordings of the same day. Its spreads are how
+  far two such recordings' axes lie apart, the median as the spread of a two-dimensional normal error:
+  1.5° and 2.6 mm for hinges, 2.15° for slides, 1 mm per radian of pitch; a slide may turn by
+  0.02 rad per meter, chosen from 0.02, 0.05, 0.15 and 0.5 with each object held out;
+- **off**: that axis turned by 5°, 10° or 20° and, for a hinge, moved by 2, 5 or 10 cm, held with the
+  same spreads: as confident as a belief from another recording, but wrong;
+- **wrong kind**: of the box around the part's mesh at the first pose, along its principal axes, the
+  edge hinge for a slide, or the axis slide for a hinge, that starts the handle point moving most nearly
+  as the other recording's axis does, with the same spreads.
 
-Each fit of the observations up to a share of the excursion is refined with each belief, weighted by
-the errors' correlation time times a factor. These fits, and the fit without a belief they are compared
-with, assume one noise level for the whole dataset, 0.53 mm and 6.7 mrad, the median of what the full
-fits estimate, since a robot does not know a motion's noise before it has seen it. The distance between
-the predicted and the recorded handle at a tenth of the excursion, median [90th percentile], and the
-share of motions more than 5 cm off:
+Each fit of the observations up to a share of the excursion is refined with each belief, counted as
+much as the motion capture's correlation time, 20 observations, with no further factor. These fits, and
+the fit without a belief they are compared with, assume one noise level for the whole dataset, 0.53 mm
+and 6.7 mrad. Of the motions, 257 revolute and 142 prismatic have another recording to take a belief
+from. The distance between the predicted and the recorded handle, median [90th percentile], and the
+share of motions more than 5 cm off, at 10 %, 25 % and 50 % of the excursion:
 
-| Belief | Factor 1 | 3 | 10 | 30 |
-| --- | --- | --- | --- | --- |
-| Revolute, none | 1.94 cm [8.7 cm] 23 % | | | |
-| Revolute, right | 1.46 cm [7.2 cm] 19 % | 1.29 cm [5.8 cm] 14 % | 0.95 cm [3.7 cm] 7 % | 0.74 cm [2.2 cm] 3 % |
-| Revolute, off | 1.70 cm [8.2 cm] 20 % | 1.55 cm [7.4 cm] 19 % | 1.35 cm [5.6 cm] 13 % | 1.45 cm [5.3 cm] 11 % |
-| Revolute, wrong kind | 2.96 cm [11.6 cm] 33 % | 4.60 cm [19.1 cm] 47 % | 6.20 cm [24.1 cm] 60 % | 6.79 cm [25.4 cm] 64 % |
-| Prismatic, none | 2.64 cm [11.4 cm] 30 % | | | |
-| Prismatic, right | 1.19 cm [7.2 cm] 15 % | 0.84 cm [4.2 cm] 8 % | 0.59 cm [2.1 cm] 2 % | 0.46 cm [1.5 cm] 1 % |
-| Prismatic, off | 1.38 cm [7.6 cm] 16 % | 1.01 cm [5.6 cm] 11 % | 0.93 cm [3.6 cm] 5 % | 0.98 cm [2.9 cm] 3 % |
-| Prismatic, wrong kind | 3.27 cm [12.4 cm] 31 % | 3.41 cm [12.7 cm] 34 % | 3.64 cm [12.2 cm] 35 % | 3.76 cm [12.2 cm] 37 % |
+| Belief | 10 % | 25 % | 50 % |
+| --- | --- | --- | --- |
+| Revolute, none | 1.93 cm [9.0 cm] 25 % | 0.93 cm [4.5 cm] 9 % | 0.57 cm [1.8 cm] 6 % |
+| from another recording | 0.67 cm [4.9 cm] 10 % | 0.62 cm [2.2 cm] 4 % | 0.46 cm [1.4 cm] 1 % |
+| off, 5° and 2 cm | 1.37 cm [5.2 cm] 11 % | 0.84 cm [2.5 cm] 4 % | 0.52 cm [1.4 cm] 1 % |
+| off, 10° and 5 cm | 2.46 cm [7.8 cm] 22 % | 1.14 cm [3.8 cm] 6 % | 0.63 cm [1.5 cm] 2 % |
+| off, 20° and 10 cm | 3.97 cm [11.5 cm] 39 % | 1.34 cm [5.0 cm] 10 % | 0.64 cm [1.6 cm] 2 % |
+| wrong kind | 6.79 cm [22.2 cm] 62 % | 1.66 cm [9.8 cm] 23 % | 0.69 cm [2.5 cm] 5 % |
+| Prismatic, none | 2.62 cm [12.4 cm] 30 % | 1.88 cm [9.0 cm] 21 % | 0.94 cm [7.0 cm] 15 % |
+| from another recording | 0.83 cm [3.8 cm] 6 % | 0.66 cm [2.3 cm] 6 % | 0.46 cm [2.2 cm] 6 % |
+| off, 5° | 0.95 cm [3.8 cm] 6 % | 0.71 cm [2.1 cm] 6 % | 0.47 cm [2.2 cm] 6 % |
+| off, 10° | 1.36 cm [4.1 cm] 6 % | 0.73 cm [2.1 cm] 6 % | 0.47 cm [2.5 cm] 6 % |
+| off, 20° | 1.77 cm [4.8 cm] 10 % | 0.89 cm [3.7 cm] 7 % | 0.48 cm [2.6 cm] 6 % |
+| wrong kind | 3.73 cm [13.2 cm] 38 % | 3.43 cm [10.4 cm] 32 % | 2.48 cm [7.2 cm] 18 % |
 
-A right belief cuts the early error by half for hinges and by up to five times for slides; one that is
-off still helps. A belief of the wrong kind harms, the more the more it is trusted, and for long: at half
-the excursion, with factor 30, the handle is 2.70 cm off for hinges and 4.95 cm for slides at the median,
-against 0.57 cm and 0.90 cm without a belief. No factor serves both, so a single belief is only safe among
-alternatives that the observations choose from.
-
-A slide's belief allows it to turn by 0.15 rad per meter of sliding: with 0.5, a right belief about a
-slide at factor 10 left the handle 0.82 cm [3.5 cm] off at a tenth of the excursion, against 0.59 cm
-[2.1 cm].
+A belief from another recording cuts the early error to a third for both kinds. One as confident but
+wrong costs a hinge more than having none at first, from 10° and 5 cm off, and helps a slide even
+20° off, whose belief holds only its direction. A belief of the wrong kind harms most, a slide for its
+whole motion: a single belief is only safe among alternatives the observations can choose from.
 
 ## Running it
 

@@ -201,7 +201,7 @@ class ScrewMotionRefinement:
 
     prior_weight: float = 0.0
     """
-    The factor on the prior's cost, see :meth:`PriorWeight.weight`.
+    The factor on the prior's cost: the correlation time of the observations' errors.
     """
 
     relative_cost_tolerance: float = 1e-8

@@ -15,9 +15,6 @@ import numpy.typing as npt
 from krrood_spatial_math.spatial_types import ScrewAxis
 
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
-from semantic_digital_twin.articulation_estimation.uncertainty import (
-    ErrorCorrelation,
-)
 from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
 
 
@@ -43,30 +40,30 @@ class ArticulationPrior:
     along, in rad.
     """
 
-    line_standard_deviation: float = 0.05
+    line_standard_deviation: float
     """
     The spread of the line the child turns about, perpendicular to it, in m; unused if
     it does not turn.
     """
 
-    pitch_standard_deviation: float = 0.005
+    pitch_standard_deviation: float
     """
     The spread of the advance along the line per radian, in m/rad; unused if the child
     does not turn.
     """
 
-    rotation_rate_standard_deviation: float = 0.15
+    rotation_rate_standard_deviation: float
     """
-    The spread of the child's rotation per meter of sliding around zero, in rad/m;
-    unused if it turns.
+    How much a sliding child may turn, per meter of sliding, in rad/m; unused if it
+    turns.
 
-    On the RBO dataset, 0.15 predicted slides better than 0.5.
+    It is what keeps a belief in a slide from becoming a hinge far away.
     """
 
     robust_scale: float = 5.0
     """
     The residual, in standard deviations, beyond which the prior's cost grows only
-    logarithmically.
+    logarithmically, so that a belief the observations overrule costs little more.
     """
 
     def __post_init__(self) -> None:
@@ -171,34 +168,4 @@ class ArticulationPrior:
             self.standard_deviations,
             child_point,
             self.robust_scale,
-        )
-
-
-# %% How much a prior counts
-@dataclass(kw_only=True)
-class PriorWeight:
-    """
-    The factor on a prior's cost that makes it count against the observations as it
-    would against independent observations whose errors were as small as assumed.
-    """
-
-    error_correlation: ErrorCorrelation
-    """
-    How the errors of consecutive observations are correlated.
-    """
-
-    covariance_factor: float
-    """
-    How much more a fit of real recordings errs than its covariance predicts.
-    """
-
-    def weight(self, *, standardized_errors: npt.NDArray[np.float64]) -> float:
-        """
-        :param standardized_errors: The errors of a fit to the observations, shape (n,
-            6), in the order observed.
-        :return: Their correlation time times :attr:`covariance_factor`.
-        """
-        return (
-            self.error_correlation.correlation_time(errors=standardized_errors)
-            * self.covariance_factor
         )

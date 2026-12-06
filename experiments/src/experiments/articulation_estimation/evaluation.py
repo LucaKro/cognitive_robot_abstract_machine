@@ -15,11 +15,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
-from scipy.spatial.transform import RigidTransform
+from scipy.spatial.transform import RigidTransform, Rotation
 from scipy.stats import chi2
 from typing_extensions import Self
 
-from experiments.articulation_estimation.beliefs import BeliefCondition, FakedBelief
+from experiments.articulation_estimation.beliefs import (
+    BeliefCondition,
+    JointBelief,
+    PartBoundingBox,
+)
 from experiments.articulation_estimation.rbo_dataset import (
     JointKind,
     JointMotion,
@@ -31,7 +35,6 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
-from semantic_digital_twin.articulation_estimation.priors import PriorWeight
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     ErrorCorrelation,
     EstimatedErrorCorrelation,
@@ -543,6 +546,45 @@ class FullFit:
     The time the last fit took.
     """
 
+    @classproperty
+    def frame_match_distance(cls) -> float:
+        """
+        How close, in m, another recording's child must come to this one's first pose
+        for :meth:`shares_frames_with`.
+        """
+        return 0.02
+
+    @classproperty
+    def frame_match_angle(cls) -> float:
+        """
+        How close, in rad, it must come in orientation.
+        """
+        return float(np.radians(3.0))
+
+    def shares_frames_with(self, *, other: FullFit) -> bool:
+        """
+        :return: Whether the child of ``other``, a recording of the same joint, passes
+            within :attr:`frame_match_distance` and :attr:`frame_match_angle` of this
+            motion's first pose, as it does only if both recordings have their marker
+            sets in the same places on the parts.
+        """
+        first_T_other = (
+            np.linalg.inv(self.motion.observations.parent_T_child_stack[0])
+            @ other.motion.observations.parent_T_child_stack
+        )
+        return bool(
+            np.any(
+                (
+                    np.linalg.norm(first_T_other[:, :3, 3], axis=1)
+                    < self.frame_match_distance
+                )
+                & (
+                    Rotation.from_matrix(first_T_other[:, :3, :3]).magnitude()
+                    < self.frame_match_angle
+                )
+            )
+        )
+
     @property
     def mesh_matches_recording(self) -> bool:
         """
@@ -661,7 +703,7 @@ class FullFit:
 @dataclass(kw_only=True)
 class BeliefFitResult:
     """
-    How well a fit with a faked belief predicts the handle over the rest of the motion.
+    How well a fit with a belief predicts the handle over the rest of the motion.
     """
 
     condition: BeliefCondition
@@ -669,9 +711,14 @@ class BeliefFitResult:
     How the belief relates to the joint.
     """
 
-    covariance_factor: float
+    off_angle: float
     """
-    The factor of the belief's :class:`PriorWeight`.
+    How far an :attr:`BeliefCondition.OFF` belief is turned, in rad; zero otherwise.
+    """
+
+    off_distance: float
+    """
+    How far its hinge is moved, in m; zero otherwise.
     """
 
     prediction_errors: PredictionErrors
@@ -727,7 +774,7 @@ class PartialFitResult:
 
     belief_fits: list[BeliefFitResult] = field(default_factory=list)
     """
-    The same fit with each faked belief and covariance factor.
+    The same fit with each belief made from another recording of the joint.
     """
 
     seconds: float
@@ -825,11 +872,23 @@ class JointEvaluation:
     The shares of the excursion up to which the observations are fit again.
     """
 
-    covariance_factors: list[float] = field(
-        default_factory=lambda: [1.0, 3.0, 10.0, 30.0]
+    other_recording_screw_axis_entries: npt.NDArray[np.float64] | None = None
+    """
+    The screw axis of the fit of another recording of the same joint whose marker frames
+    match, see :meth:`FullFit.shares_frames_with`, which the beliefs are made from;
+    without one, no belief is tested.
+    """
+
+    off_offsets: list[tuple[float, float]] = field(
+        default_factory=lambda: [
+            (float(np.radians(5.0)), 0.02),
+            (float(np.radians(10.0)), 0.05),
+            (float(np.radians(20.0)), 0.1),
+        ]
     )
     """
-    The factors of the faked beliefs' weights.
+    The angles in rad and distances in m by which :attr:`BeliefCondition.OFF` beliefs
+    are turned and moved.
     """
 
     def evaluate(self) -> JointMotionResult:
@@ -940,42 +999,76 @@ class JointEvaluation:
     ) -> list[BeliefFitResult]:
         """
         :param belief_free_fit: A fit of the first observations without a belief.
-        :return: How well it predicts the handle refined with each faked belief, made
-            from the full fit, at each of :attr:`covariance_factors`.
+        :return: How well it predicts the handle refined with each belief made from
+            :attr:`other_recording_screw_axis_entries`, none without one.
+        """
+        if self.other_recording_screw_axis_entries is None:
+            return []
+        stack = self.full_fit.motion.observations.parent_T_child_stack
+        results = []
+        for belief, (off_angle, off_distance) in self.beliefs():
+            fit = belief_free_fit.refined_with_prior(
+                prior=belief.prior,
+                error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+            )
+            results.append(
+                BeliefFitResult(
+                    condition=belief.condition,
+                    off_angle=off_angle,
+                    off_distance=off_distance,
+                    prediction_errors=PredictionErrors.from_screw_axis(
+                        screw_axis_entries=fit.screw_axis.to_np(),
+                        parent_T_child_stack=stack,
+                        start=len(belief_free_fit.positions) - 1,
+                        handle=handle,
+                    ),
+                )
+            )
+        return results
+
+    def beliefs(self) -> list[tuple[JointBelief, tuple[float, float]]]:
+        """
+        :return: The beliefs made from :attr:`other_recording_screw_axis_entries`, one
+            per condition and
+            one per :attr:`off_offsets` for :attr:`BeliefCondition.OFF`, each with
+            the offset it was made with, turned and moved the same way whenever asked
+            for.
         """
         motion = self.full_fit.motion
         stack = motion.observations.parent_T_child_stack
         random_numbers = np.random.default_rng(
             zlib.crc32(f"{motion.interaction.name}/{motion.joint_index}".encode())
         )
-        handle_point = (stack[0] @ np.r_[handle.point, 1.0])[:3]
-        results = []
-        for condition in BeliefCondition:
-            belief = FakedBelief.from_screw_axis(
-                condition=condition,
-                kind=motion.joint.kind,
-                screw_axis_entries=self.full_fit.screw_axis_entries,
-                handle_point=handle_point,
-                random_numbers=random_numbers,
+        other_entries = self.other_recording_screw_axis_entries
+        handle_point = HandlePoint.from_motion(
+            motion=motion, screw_axis_entries=other_entries
+        ).point
+        bounding_box = PartBoundingBox.from_points(
+            points=motion.joint.child_mesh.surface_points(
+                count=HandlePoint.surface_point_count
             )
-            for factor in self.covariance_factors:
-                fit = belief_free_fit.refined_with_prior(
-                    prior=belief.prior,
-                    prior_weight=PriorWeight(
-                        error_correlation=EstimatedErrorCorrelation(),
-                        covariance_factor=factor,
-                    ),
-                )
-                results.append(
-                    BeliefFitResult(
-                        condition=condition,
-                        covariance_factor=factor,
-                        prediction_errors=PredictionErrors.from_screw_axis(
-                            screw_axis_entries=fit.screw_axis.to_np(),
-                            parent_T_child_stack=stack,
-                            start=len(belief_free_fit.positions) - 1,
-                            handle=handle,
-                        ),
-                    )
-                )
-        return results
+            @ stack[0, :3, :3].T
+            + stack[0, :3, 3]
+        )
+        offsets = {
+            BeliefCondition.OTHER_RECORDING: [(0.0, 0.0)],
+            BeliefCondition.OFF: self.off_offsets,
+            BeliefCondition.WRONG_KIND: [(0.0, 0.0)],
+        }
+        return [
+            (
+                JointBelief.from_other_recording(
+                    condition=condition,
+                    kind=motion.joint.kind,
+                    screw_axis_entries=other_entries,
+                    handle_point=stack[0, :3, :3] @ handle_point + stack[0, :3, 3],
+                    bounding_box=bounding_box,
+                    off_angle=off_angle,
+                    off_distance=off_distance,
+                    random_numbers=random_numbers,
+                ),
+                (off_angle, off_distance),
+            )
+            for condition in BeliefCondition
+            for off_angle, off_distance in offsets[condition]
+        ]

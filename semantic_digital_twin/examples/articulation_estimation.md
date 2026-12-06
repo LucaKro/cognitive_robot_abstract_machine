@@ -47,10 +47,7 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
-from semantic_digital_twin.articulation_estimation.priors import (
-    ArticulationPrior,
-    PriorWeight,
-)
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     EstimatedErrorCorrelation,
     KnownErrorCorrelation,
@@ -440,7 +437,8 @@ estimators.
 A semantic digital twin usually believes something about a part before it moves: that a door turns
 about the edge opposite its handle, or that a drawer slides along its front's normal. An
 `ArticulationPrior` states such a belief as a `ScrewAxis` in the parent frame, with how far its
-direction, its line and its pitch may be off. The twin may know the hinge in the door's own frame; the
+direction, its line and its pitch may be off, and, for a slide, how much the part may turn per meter
+of sliding. The twin may know the hinge in the door's own frame; the
 door's pose carries it into the cabinet's frame:
 
 ```{code-cell} ipython3
@@ -453,6 +451,8 @@ door_belief = ArticulationPrior(
     screw_axis=cabinet_T_door.dot(other=hinge_in_door_frame),
     direction_standard_deviation=np.radians(5.0),
     line_standard_deviation=0.05,
+    pitch_standard_deviation=0.001,
+    rotation_rate_standard_deviation=0.02,
 )
 ```
 
@@ -464,10 +464,7 @@ start_fit = ScrewMotionFit.fit(
     observations=PoseObservations(parent_T_child_stack=door_poses[:4]), noise=tracker_noise
 )
 start_fit_with_belief = start_fit.refined_with_prior(
-    prior=door_belief,
-    prior_weight=PriorWeight(
-        error_correlation=EstimatedErrorCorrelation(), covariance_factor=10.0
-    ),
+    prior=door_belief, error_correlation=EstimatedErrorCorrelation()
 )
 
 
@@ -484,10 +481,10 @@ for name, fit in [("alone", start_fit), ("with the belief", start_fit_with_belie
 ```
 
 The belief's cost grows only logarithmically beyond `robust_scale` standard deviations, so that
-enough observations overrule it. How much it counts is a `PriorWeight`: the errors' correlation time,
-as for the [covariance](#how-sure-the-fit-is), times a factor. A large factor helps much when the
-belief is right and harms as much when it is of the wrong kind; on
-[recorded motions](articulation_estimation_rbo.md#with-a-belief) no factor serves both. A single
+enough observations overrule it. It counts as much as the observations' correlation time, as for the
+[covariance](#how-sure-the-fit-is): as much as that many observations, which carry about as much as one
+independent observation. A right belief helps much; one of the wrong kind harms as much, on
+[recorded motions](articulation_estimation_rbo.md#with-a-belief) more than having no belief. A single
 belief is therefore only safe among alternatives that the observations can choose from.
 
 ```{code-cell} ipython3

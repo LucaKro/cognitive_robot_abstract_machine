@@ -24,10 +24,7 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
-from semantic_digital_twin.articulation_estimation.priors import (
-    ArticulationPrior,
-    PriorWeight,
-)
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.refinement import (
     LinearizedPoseErrors,
     NormalEquations,
@@ -424,23 +421,25 @@ class ScrewMotionFit:
         observations: PoseObservations,
         noise: ObservationNoise,
         prior: ArticulationPrior,
-        prior_weight: PriorWeight,
+        error_correlation: ErrorCorrelation,
     ) -> Self:
         """
         :param prior: The belief about the screw axis.
-        :param prior_weight: How much the prior counts against the observations.
+        :param error_correlation: How the errors of consecutive observations are
+            correlated, see :meth:`refined_with_prior`.
         :return: The :meth:`fit` without the prior, :meth:`refined_with_prior`.
         """
         return cls.fit(observations=observations, noise=noise).refined_with_prior(
-            prior=prior, prior_weight=prior_weight
+            prior=prior, error_correlation=error_correlation
         )
 
     def refined_with_prior(
-        self, *, prior: ArticulationPrior, prior_weight: PriorWeight
+        self, *, prior: ArticulationPrior, error_correlation: ErrorCorrelation
     ) -> Self:
         """
         :param prior: The belief about the screw axis.
-        :param prior_weight: How much the prior counts, given this fit's errors.
+        :param error_correlation: How the errors of consecutive observations are
+            correlated: the prior counts as much as that many observations.
         :return: The motion that explains this fit's observations best together with
             ``prior``, refined from this fit and from the prior's own axis.
         """
@@ -449,8 +448,8 @@ class ScrewMotionFit:
             noise=self.noise,
             loss=SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold),
             prior=prior,
-            prior_weight=prior_weight.weight(
-                standardized_errors=self.standardized_errors.reshape(-1, 6)
+            prior_weight=error_correlation.correlation_time(
+                errors=self.standardized_errors.reshape(-1, 6)
             ),
         )
         return self.from_parameters(

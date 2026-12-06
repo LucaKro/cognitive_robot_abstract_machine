@@ -10,11 +10,13 @@ from __future__ import annotations
 # %% imports
 import argparse
 import json
+import zlib
 from dataclasses import dataclass, field
 from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 
 from experiments.articulation_estimation.rbo_dataset import (
     Interaction,
@@ -93,13 +95,47 @@ class RBOExperiment:
                 for fits in pool.imap_unordered(self.full_fits, interactions)
                 for fit in fits
             ]
-            evaluations = [
-                JointEvaluation(full_fit=fit)
+            moved = [
+                fit
                 for fit in full_fits
                 if fit.excursion[-1] >= self.smallest_excursion[fit.motion.joint.kind]
-                and fit.mesh_matches_recording
             ]
+            evaluations = (
+                JointEvaluation(
+                    full_fit=fit,
+                    other_recording_screw_axis_entries=self.other_recording_screw_axis_entries(
+                        fit=fit, fits=moved
+                    ),
+                )
+                for fit in moved
+                if fit.mesh_matches_recording
+            )
             return list(pool.imap_unordered(JointEvaluation.evaluate, evaluations))
+
+    @classmethod
+    def other_recording_screw_axis_entries(
+        cls, *, fit: FullFit, fits: list[FullFit]
+    ) -> npt.NDArray[np.float64] | None:
+        """
+        :return: The screw axis of one of ``fits`` of another recording of the same
+            joint that :meth:`FullFit.shares_frames_with` ``fit``, drawn the same way
+            whenever asked for, or none if there is none.
+        """
+        motion = fit.motion
+        candidates = [
+            other
+            for other in fits
+            if other.motion.interaction.object_name == motion.interaction.object_name
+            and other.motion.joint_index == motion.joint_index
+            and other.motion.interaction.name != motion.interaction.name
+            and fit.shares_frames_with(other=other)
+        ]
+        if not candidates:
+            return None
+        random_numbers = np.random.default_rng(
+            zlib.crc32(f"{motion.interaction.name}/{motion.joint_index}".encode())
+        )
+        return candidates[random_numbers.integers(len(candidates))].screw_axis_entries
 
     @called_positionally
     def full_fits(self, interaction: Interaction) -> list[FullFit]:
