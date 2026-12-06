@@ -95,21 +95,22 @@ class RBOExperiment:
                 for fits in pool.imap_unordered(self.full_fits, interactions)
                 for fit in fits
             ]
-            moved = [
-                fit
-                for fit in full_fits
-                if fit.excursion[-1] >= self.smallest_excursion[fit.motion.joint.kind]
-            ]
-            evaluations = (
-                JointEvaluation(
-                    full_fit=fit,
-                    other_recording_screw_axis_entries=self.other_recording_screw_axis_entries(
-                        fit=fit, fits=moved
-                    ),
-                )
-                for fit in moved
-                if fit.mesh_matches_recording
+        moved = [
+            fit
+            for fit in full_fits
+            if fit.excursion[-1] >= self.smallest_excursion[fit.motion.joint.kind]
+        ]
+        evaluations = [
+            JointEvaluation(
+                full_fit=fit,
+                other_recording_screw_axis_entries=self.other_recording_screw_axis_entries(
+                    fit=fit, fits=moved
+                ),
             )
+            for fit in moved
+            if fit.mesh_matches_recording
+        ]
+        with Pool(self.process_count) as pool:
             return list(pool.imap_unordered(JointEvaluation.evaluate, evaluations))
 
     @classmethod
