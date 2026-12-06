@@ -125,7 +125,7 @@ class RBOExperiment:
         motion = fit.motion
         candidates = [
             other
-            for other in fits
+            for other in sorted(fits, key=lambda other: other.motion.interaction.name)
             if other.motion.interaction.object_name == motion.interaction.object_name
             and other.motion.joint_index == motion.joint_index
             and other.motion.interaction.name != motion.interaction.name

@@ -893,3 +893,32 @@ def test_recordings_of_the_same_joint_share_frames_unless_a_marker_set_moved(
 
     assert first.shares_frames_with(other=second)
     assert not first.shares_frames_with(other=moved)
+
+
+def test_the_other_recording_drawn_does_not_depend_on_the_order_of_the_fits(
+    tmp_path: Path,
+):
+    """
+    The recording a belief is taken from is drawn the same way whatever order the fits
+    arrive in, as they do from processes running at once.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=4
+    )
+    fits = [
+        FullFit.from_motion(
+            motion=rbo.joint_motions(interaction=interaction)[0],
+            initial_noise=ObservationNoise(
+                position_standard_deviation=0.001, orientation_standard_deviation=0.005
+            ),
+        )
+        for interaction in rbo.interactions
+    ]
+
+    drawn = [
+        RBOExperiment.other_recording_screw_axis_entries(fit=fits[0], fits=ordered)
+        for ordered in (fits, fits[::-1], [fits[2], fits[0], fits[3], fits[1]])
+    ]
+
+    for entries in drawn[1:]:
+        assert_allclose(entries, drawn[0])
