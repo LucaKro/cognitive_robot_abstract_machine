@@ -2,7 +2,7 @@
 
 The [screw motion fit](articulation_estimation.md) predicts where the handle of a real door, lid or
 drawer, recorded by motion capture, goes next. After seeing a tenth of the motion, its median error
-over the rest of the motion is 1.8 cm for hinges and 2.7 cm for slides; after half, 0.54 cm and
+over the rest of the motion is 1.7 cm for hinges and 2.7 cm for slides; after half, 0.54 cm and
 1.0 cm. This page describes the experiment behind these numbers, how to run it, and the other
 estimators measured on the same recordings.
 
@@ -42,7 +42,12 @@ depends on the person moving it. The fit of the whole motion, predicting its own
 screw cannot explain, such as the play of a hinge or markers shaking on a flexible part.
 
 A recording counts only if the joint moved at least 15° or 5 cm in it, since a part that barely
-moves shows little of its axis.
+moves shows little of its axis, and, for a revolute joint, only if its handle lies no farther from
+the axis than the diagonal of the part's mesh. In 20 recordings it does not, as the mesh sits where
+the recording does not have the part: in microwave12 to microwave25 the door's marker set was mounted
+turned by about 180° against microwave06 to microwave11 of the same day, whose object model both
+share, which puts the handle 0.76 m from the hinge of a 0.41 m door; five recordings of the pliers
+and one of the folding rule fail in the same way.
 
 ## The noise
 
@@ -62,17 +67,17 @@ revolute joint and the distance the child's origin travelled for a prismatic one
 median over 25 observations, so that an outlier, which the fit may place whole revolutions away,
 does not count.
 
-| Observations seen | Revolute, 288 motions of 11 objects | Prismatic, 147 motions of 5 objects |
+| Observations seen | Revolute, 268 motions of 11 objects | Prismatic, 147 motions of 5 objects |
 | --- | --- | --- |
-| 10 % of the excursion | 1.79 cm [8.76 cm] | 2.71 cm [11.4 cm] |
-| 25 % | 0.87 cm [4.30 cm] | 2.22 cm [8.17 cm] |
+| 10 % of the excursion | 1.70 cm [8.91 cm] | 2.71 cm [11.4 cm] |
+| 25 % | 0.86 cm [4.19 cm] | 2.22 cm [8.17 cm] |
 | 50 % | 0.54 cm [1.74 cm] | 1.02 cm [6.29 cm] |
-| all | 0.27 cm [0.71 cm] | 0.42 cm [1.17 cm] |
+| all | 0.26 cm [0.71 cm] | 0.42 cm [1.17 cm] |
 
-The largest distance along the rest of the motion, median over the motions, is 5.41 cm, 2.50 cm and
-1.53 cm for revolute joints after 10 %, 25 % and 50 %, and 11.6 cm, 6.83 cm and 2.93 cm for
+The largest distance along the rest of the motion, median over the motions, is 5.12 cm, 2.41 cm and
+1.45 cm for revolute joints after 10 %, 25 % and 50 %, and 11.6 cm, 6.83 cm and 2.93 cm for
 prismatic ones. After 10 %, the median distance is more than 5 cm for 23 % of the revolute and 32 %
-of the prismatic motions; after 50 %, for 5 % and 16 %.
+of the prismatic motions; after 50 %, for 4 % and 16 %.
 
 By object, the median distance after 10 % over the object's motions and the largest of them, and
 the median for the fit of the whole motion:
@@ -84,12 +89,12 @@ the median for the fit of the whole motion:
 | ikea | revolute | 16 | 1.2 cm | 6.1 cm | 0.25 cm |
 | rubikscube | revolute | 27 | 1.3 cm | 12.6 cm | 0.18 cm |
 | tripod | revolute | 20 | 1.9 cm | 11.1 cm | 0.35 cm |
+| pliers | revolute | 20 | 2.0 cm | 12.7 cm | 0.19 cm |
 | book | revolute | 25 | 2.2 cm | 8.9 cm | 0.44 cm |
 | globe | revolute | 25 | 2.4 cm | 10.2 cm | 0.43 cm |
-| pliers | revolute | 25 | 2.7 cm | 12.7 cm | 0.21 cm |
-| microwave | revolute | 25 | 3.1 cm | 8.4 cm | 0.46 cm |
+| microwave | revolute | 11 | 3.5 cm | 8.4 cm | 0.62 cm |
 | laptop | revolute | 24 | 4.2 cm | 28.5 cm | 0.32 cm |
-| foldingrule | revolute | 49 | 5.7 cm | 30.9 cm | 0.30 cm |
+| foldingrule | revolute | 48 | 5.7 cm | 30.9 cm | 0.30 cm |
 | ikeasmall | prismatic | 46 | 1.9 cm | 12.8 cm | 0.28 cm |
 | cabinet | prismatic | 47 | 2.4 cm | 18.6 cm | 0.53 cm |
 | ikea | prismatic | 16 | 2.5 cm | 16.8 cm | 0.56 cm |
@@ -98,71 +103,93 @@ the median for the fit of the whole motion:
 
 ### Time
 
-A fit of a whole motion took a median of 0.36 s and at most 21.4 s, for a motion of 5,631 observations, with six fits
-running at once on a 12-core machine.
+A fit of a whole motion took a median of 0.26 s and at most 17.2 s, for a motion of 5,631
+observations, with four fits running at once on a 12-core machine.
 
 ## How sure the fit is
 
 The [uncertainty of a fit](articulation_estimation.md#how-sure-the-fit-is) is the covariance of its
-screw axis. The experiment carries it to the handle that each partial fit predicts over the rest of the
-motion, and adds the tracker noise of the pose the prediction starts from and of each recorded pose,
-with the noise the full fit estimates. For a calibrated spread, the recorded handle lies within the
-region it predicts 68 % of the time, and within the region of about two standard deviations 95 % of the
-time. The share of later observations in which it does, averaged over the motions, the second region in
-brackets:
+screw axis. The experiment fits the same observations again with one noise level for the whole
+dataset, 0.53 mm and 6.7 mrad (the median the full fits estimate), as a robot would assume for its
+sensor, carries the covariance to the handle point that the fit predicts over the rest of the motion,
+and adds the tracker noise of the pose the prediction starts from and of each recorded pose. For a
+calibrated spread, the recorded handle lies within the region it predicts 68 % of the time, and within
+the region of about two standard deviations 95 % of the time. The share of later observations in which
+it does, averaged over the motions, the second region in brackets:
 
-| Share of the excursion | Revolute, correlation from the errors | Revolute, correlation of the tracker | Prismatic, from the errors | Prismatic, of the tracker |
-| --- | --- | --- | --- | --- |
-| 10 % | 18 % [33 %] | 16 % [30 %] | 9 % [14 %] | 11 % [17 %] |
-| 25 % | 26 % [44 %] | 22 % [37 %] | 13 % [25 %] | 15 % [25 %] |
-| 50 % | 31 % [50 %] | 27 % [45 %] | 20 % [35 %] | 19 % [35 %] |
+| Share of the excursion | Correlation from the errors | Correlation of the tracker | The same, with the model error |
+| --- | --- | --- | --- |
+| Revolute, 10 % | 17 % [30 %] | 25 % [42 %] | 58 % [69 %] |
+| 25 % | 23 % [38 %] | 27 % [44 %] | 73 % [83 %] |
+| 50 % | 25 % [42 %] | 27 % [45 %] | 80 % [88 %] |
+| Prismatic, 10 % | 12 % [19 %] | 19 % [28 %] | 65 % [74 %] |
+| 25 % | 21 % [34 %] | 32 % [44 %] | 74 % [83 %] |
+| 50 % | 27 % [43 %] | 36 % [53 %] | 86 % [92 %] |
 
-The spread is several times too small for both kinds, whichever correlation it assumes: it holds only
-what the tracker's noise explains, while a real joint is not an exact screw. It is not calibrated for
-that here.
+The covariance alone is several times too small for both kinds, whichever correlation it assumes: it
+holds only what the tracker's noise explains, while a real joint is not an exact screw. Scaling it up
+does not fix that for slides: no single factor brings them near 68 % at all three shares. The
+experiment instead adds a *model error* to the spread of each predicted handle point, the same in every
+direction, with a variance of $\sigma_0^2 + (s\,d)^2$ for a handle that has travelled $d$ past the
+last fitted pose (`ScrewModelError`). Fitted to these coverages at the three shares, it is about
+1 mm + 3.6 % of the travel for hinges, the play of a hinge growing with the lever, and 23.5 mm + 1.6 %
+for slides, which a hand moves with wobble. With each object held out of the fit, the parameters
+change little (hinges 0–2 mm and 2.8–4.7 %, slides 18–31 mm), and the coverage, pooled over the
+predicted points, is 61 %, 77 % and 83 % [69 %, 86 % and 90 %] for hinges and 71 %, 80 % and 90 %
+[79 %, 89 % and 95 %] for slides. It is too small early and too large late, and the 95 % region holds
+less than it should: the errors have heavier tails than a normal distribution.
 
-The tracker's own noise is measured where a part stands still for at least 100 observations before it
-moves, in 215 revolute and 96 prismatic motions: a spread of 0.33 mm and 3.5 mrad around a slow drift,
-correlated over a median of 5.3 observations for positions and 6.0 for orientations, which
-`KnownErrorCorrelation.motion_capture_at_100_hz()` takes. For revolute joints, that spread is about half
-of the noise the full fit estimates from its errors, the rest being the motion's departure from a screw.
+The tracker's own noise is measured where a part stands still for at least 4 s before it moves, in 12
+revolute and 15 prismatic motions: correlated over a median of 0.18 s for positions and 0.20 s for
+orientations, from how much less the means over one second vary than the single observations, which
+`KnownErrorCorrelation.motion_capture_at_100_hz()` takes as 0.2 s. The correlation at lag one, which
+`EstimatedErrorCorrelation` uses, suggests a median of 0.04 s on the 346 stretches of at least 1 s: it
+misses the part of the noise that fades slowly. Means over one second still miss a little of that part
+themselves.
 
 ## With a belief
 
-A [belief about the joint](articulation_estimation.md#a-belief-about-the-joint) is faked from the fit of
-the whole motion, in three conditions:
-- **right**: its axis, believed to within 5° and 5 cm;
-- **off**: that axis turned by 10° and, for a hinge, moved by 10 cm, believed to within 10° and 10 cm;
-- **wrong kind**: for a hinge, a slide along the handle's first direction of motion; for a slide, a hinge
-  30 cm from the handle that starts it moving the same way, believed to within 5° and 5 cm.
+A [belief about the joint](articulation_estimation.md#a-belief-about-the-joint) is made, as a twin
+could make it, without the motion it is tested on:
+- **from another recording**: the axis of the fit of another recording of the same joint, drawn at
+  random among those whose child passes within 2 cm and 3° of this motion's first pose. Only then do
+  both recordings have their marker sets in the same places: in microwave12 to microwave25 the door's
+  marker set was mounted turned against the earlier recordings of the same day. Its spreads are how
+  far two such recordings' axes lie apart, the median as the spread of a two-dimensional normal error:
+  1.5° and 2.6 mm for hinges, 2.15° for slides, 1 mm per radian of pitch; a slide may turn by
+  0.02 rad per meter, chosen from 0.02, 0.05, 0.15 and 0.5 with each object held out;
+- **off**: that axis turned by 5°, 10° or 20° and, for a hinge, moved by 2, 5 or 10 cm, held with the
+  same spreads: as confident as a belief from another recording, but wrong;
+- **wrong kind**: of the box around the part's mesh at the first pose, along its principal axes, the
+  edge hinge for a slide, or the axis slide for a hinge, that starts the handle point moving most nearly
+  as the other recording's axis does, with the same spreads.
 
-Each fit of the observations up to a share of the excursion is refined with each belief, weighted by
-the errors' correlation time times a factor. These fits, and the fit without a belief they are compared
-with, assume one noise level for the whole dataset, 0.53 mm and 6.7 mrad, the median of what the full
-fits estimate, since a robot does not know a motion's noise before it has seen it. The distance between
-the predicted and the recorded handle at a tenth of the excursion, median [90th percentile], and the
-share of motions more than 5 cm off:
+Each fit of the observations up to a share of the excursion is refined with each belief, counted as
+much as the motion capture's correlation time, 20 observations, with no further factor. These fits, and
+the fit without a belief they are compared with, assume one noise level for the whole dataset, 0.53 mm
+and 6.7 mrad. Of the motions, 257 revolute and 142 prismatic have another recording to take a belief
+from. The distance between the predicted and the recorded handle, median [90th percentile], and the
+share of motions more than 5 cm off, at 10 %, 25 % and 50 % of the excursion:
 
-| Belief | Factor 1 | 3 | 10 | 30 |
-| --- | --- | --- | --- | --- |
-| Revolute, none | 1.94 cm [8.7 cm] 23 % | | | |
-| Revolute, right | 1.46 cm [7.2 cm] 19 % | 1.29 cm [5.8 cm] 14 % | 0.95 cm [3.7 cm] 7 % | 0.74 cm [2.2 cm] 3 % |
-| Revolute, off | 1.70 cm [8.2 cm] 20 % | 1.55 cm [7.4 cm] 19 % | 1.35 cm [5.6 cm] 13 % | 1.45 cm [5.3 cm] 11 % |
-| Revolute, wrong kind | 2.96 cm [11.6 cm] 33 % | 4.60 cm [19.1 cm] 47 % | 6.20 cm [24.1 cm] 60 % | 6.79 cm [25.4 cm] 64 % |
-| Prismatic, none | 2.64 cm [11.4 cm] 30 % | | | |
-| Prismatic, right | 1.19 cm [7.2 cm] 15 % | 0.84 cm [4.2 cm] 8 % | 0.59 cm [2.1 cm] 2 % | 0.46 cm [1.5 cm] 1 % |
-| Prismatic, off | 1.38 cm [7.6 cm] 16 % | 1.01 cm [5.6 cm] 11 % | 0.93 cm [3.6 cm] 5 % | 0.98 cm [2.9 cm] 3 % |
-| Prismatic, wrong kind | 3.27 cm [12.4 cm] 31 % | 3.41 cm [12.7 cm] 34 % | 3.64 cm [12.2 cm] 35 % | 3.76 cm [12.2 cm] 37 % |
+| Belief | 10 % | 25 % | 50 % |
+| --- | --- | --- | --- |
+| Revolute, none | 1.93 cm [9.0 cm] 25 % | 0.93 cm [4.5 cm] 9 % | 0.57 cm [1.8 cm] 6 % |
+| from another recording | 0.67 cm [4.9 cm] 10 % | 0.62 cm [2.2 cm] 4 % | 0.46 cm [1.4 cm] 1 % |
+| off, 5° and 2 cm | 1.37 cm [5.2 cm] 11 % | 0.84 cm [2.5 cm] 4 % | 0.52 cm [1.4 cm] 1 % |
+| off, 10° and 5 cm | 2.46 cm [7.8 cm] 22 % | 1.14 cm [3.8 cm] 6 % | 0.63 cm [1.5 cm] 2 % |
+| off, 20° and 10 cm | 3.97 cm [11.5 cm] 39 % | 1.34 cm [5.0 cm] 10 % | 0.64 cm [1.6 cm] 2 % |
+| wrong kind | 6.79 cm [22.2 cm] 62 % | 1.66 cm [9.8 cm] 23 % | 0.69 cm [2.5 cm] 5 % |
+| Prismatic, none | 2.62 cm [12.4 cm] 30 % | 1.88 cm [9.0 cm] 21 % | 0.94 cm [7.0 cm] 15 % |
+| from another recording | 0.83 cm [3.8 cm] 6 % | 0.66 cm [2.3 cm] 6 % | 0.46 cm [2.2 cm] 6 % |
+| off, 5° | 0.95 cm [3.8 cm] 6 % | 0.71 cm [2.1 cm] 6 % | 0.47 cm [2.2 cm] 6 % |
+| off, 10° | 1.36 cm [4.1 cm] 6 % | 0.73 cm [2.1 cm] 6 % | 0.47 cm [2.5 cm] 6 % |
+| off, 20° | 1.77 cm [4.8 cm] 10 % | 0.89 cm [3.7 cm] 7 % | 0.48 cm [2.6 cm] 6 % |
+| wrong kind | 3.73 cm [13.2 cm] 38 % | 3.43 cm [10.4 cm] 32 % | 2.48 cm [7.2 cm] 18 % |
 
-A right belief cuts the early error by half for hinges and by up to five times for slides; one that is
-off still helps. A belief of the wrong kind harms, the more the more it is trusted, and for long: at half
-the excursion, with factor 30, the handle is 2.70 cm off for hinges and 4.95 cm for slides at the median,
-against 0.57 cm and 0.90 cm without a belief. No factor serves both, so a single belief is only safe among
-alternatives that the observations choose from.
-
-A slide's belief allows it to turn by 0.15 rad per meter of sliding: with 0.5, a right belief about a
-slide at factor 10 left the handle 0.82 cm [3.5 cm] off at a tenth of the excursion, against 0.59 cm
-[2.1 cm].
+A belief from another recording cuts the early error to a third for both kinds. One as confident but
+wrong costs a hinge more than having none at first, from 10° and 5 cm off, and helps a slide even
+20° off, whose belief holds only its direction. A belief of the wrong kind harms most, a slide for its
+whole motion: a single belief is only safe among alternatives the observations can choose from.
 
 ## Competing beliefs
 
@@ -247,7 +274,8 @@ to the same cost as `least_squares`, and the fifth to 1.1 % above it.
 
 The fit goes on with the lowest start for at most a number of steps, whether or not it has converged.
 A long motion that a screw explains poorly, such as the second joint of the folding rule, can need
-hundreds. All 435 motions, with six fits running at once on a 12-core machine:
+hundreds. All 435 motions, measured before the 20 with a misplaced mesh were left out, with six fits
+running at once on a 12-core machine:
 
 | Step limit | Revolute, all [after 10 %] | Prismatic, all [after 10 %] | Time per fit, median and largest |
 | --- | --- | --- | --- |

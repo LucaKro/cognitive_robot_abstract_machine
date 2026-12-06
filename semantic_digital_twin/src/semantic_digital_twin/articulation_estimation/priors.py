@@ -12,14 +12,9 @@ from functools import cached_property
 
 import numpy as np
 import numpy.typing as npt
-from typing_extensions import Self
 from krrood_spatial_math.spatial_types import ScrewAxis
 
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
-from semantic_digital_twin.articulation_estimation.uncertainty import (
-    ErrorCorrelation,
-    EstimatedErrorCorrelation,
-)
 from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
 
 
@@ -45,30 +40,30 @@ class ArticulationPrior:
     along, in rad.
     """
 
-    line_standard_deviation: float = 0.05
+    line_standard_deviation: float
     """
     The spread of the line the child turns about, perpendicular to it, in m; unused if
     it does not turn.
     """
 
-    pitch_standard_deviation: float = 0.005
+    pitch_standard_deviation: float
     """
     The spread of the advance along the line per radian, in m/rad; unused if the child
     does not turn.
     """
 
-    rotation_rate_standard_deviation: float = 0.15
+    rotation_rate_standard_deviation: float
     """
-    The spread of the child's rotation per meter of sliding around zero, in rad/m;
-    unused if it turns.
+    How much a sliding child may turn, per meter of sliding, in rad/m; unused if it
+    turns.
 
-    On the RBO dataset, 0.15 predicted slides better than 0.5.
+    It is what keeps a belief in a slide from becoming a hinge far away.
     """
 
     robust_scale: float = 5.0
     """
     The residual, in standard deviations, beyond which the prior's cost grows only
-    logarithmically.
+    logarithmically, so that a belief the observations overrule costs little more.
     """
 
     def __post_init__(self) -> None:
@@ -175,43 +170,86 @@ class ArticulationPrior:
             self.robust_scale,
         )
 
+    def linearized_residuals(
+        self,
+        *,
+        screw_axis_entries: npt.NDArray[np.float64],
+        child_point: npt.NDArray[np.float64],
+    ) -> LinearizedPriorResiduals:
+        """
+        :param screw_axis_entries: A screw axis, its rotation then its translation.
+        :param child_point: The child's position the residuals are stated at.
+        :return: The axis's residuals against the belief and their derivatives.
+        """
+        residuals = np.empty(5)
+        jacobian = np.empty((5, 6))
+        screw_motion_least_squares.linearize_prior(
+            np.asarray(screw_axis_entries, dtype=np.float64),
+            self.is_revolute,
+            self.direction,
+            self.axis_point,
+            self.pitch,
+            self.tangent_basis,
+            self.standard_deviations,
+            np.asarray(child_point, dtype=np.float64),
+            residuals,
+            jacobian,
+        )
+        return LinearizedPriorResiduals(
+            residuals=residuals, jacobian=jacobian, robust_scale=self.robust_scale
+        )
 
-# %% How much a prior counts
+
+# %% The prior near an axis
 @dataclass(kw_only=True)
-class PriorWeight:
+class LinearizedPriorResiduals:
     """
-    The factor on a prior's cost that makes it count against the observations as it
-    would against independent observations whose errors were as small as assumed.
-    """
-
-    error_correlation: ErrorCorrelation
-    """
-    How the errors of consecutive observations are correlated.
+    The residuals of a screw axis against an :class:`ArticulationPrior` and their
+    derivatives by its entries.
     """
 
-    covariance_factor: float
+    residuals: npt.NDArray[np.float64]
     """
-    How much more a fit of real recordings errs than its covariance predicts.
+    The five residuals, in standard deviations, shape (5,).
     """
 
-    @classmethod
-    def motion_capture(cls) -> Self:
+    jacobian: npt.NDArray[np.float64]
+    """
+    Their derivatives by the rotation then the translation of the axis, shape (5, 6).
+    """
+
+    robust_scale: float
+    """
+    The prior's :attr:`ArticulationPrior.robust_scale`.
+    """
+
+    @property
+    def cost(self) -> float:
         """
-        :return: The weight chosen on the RBO dataset's motion capture: the correlation
-            time estimated from the errors, times 10. Among competing beliefs, a factor
-            of 30 or more made a belief 10° and 10 cm off pull the fit away.
+        The prior's Cauchy cost of the residuals.
         """
-        return cls(
-            error_correlation=EstimatedErrorCorrelation(), covariance_factor=10.0
+        return float(
+            np.sum(
+                0.5
+                * self.robust_scale**2
+                * np.log1p((self.residuals / self.robust_scale) ** 2)
+            )
         )
 
-    def weight(self, *, standardized_errors: npt.NDArray[np.float64]) -> float:
+    @property
+    def cost_hessian(self) -> npt.NDArray[np.float64]:
         """
-        :param standardized_errors: The errors of a fit to the observations, shape (n,
-            6), in the order observed.
-        :return: Their correlation time times :attr:`covariance_factor`.
+        The Gauss-Newton curvature of :attr:`cost` by the axis entries, with the Cauchy
+        loss's iteratively reweighted curvature, shape (6, 6).
         """
-        return (
-            self.error_correlation.correlation_time(errors=standardized_errors)
-            * self.covariance_factor
-        )
+        reweighting = 1 / (1 + (self.residuals / self.robust_scale) ** 2)
+        return self.jacobian.T @ (reweighting[:, None] * self.jacobian)
+
+    @property
+    def log_normalization(self) -> float:
+        """
+        Half the log determinant of :math:`J^T J` over the five changes of the axis
+        that change a residual: the log of the factor that turns the residuals' density
+        into the density of the axis.
+        """
+        return float(np.sum(np.log(np.linalg.svd(self.jacobian, compute_uv=False))))

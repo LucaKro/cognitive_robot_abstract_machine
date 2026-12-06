@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import tarfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -33,12 +33,17 @@ from experiments.articulation_estimation.rbo_dataset import (
 )
 from experiments.articulation_estimation.evaluation import (
     FullFit,
-    Handle,
+    HandlePoint,
     PredictionErrors,
+    ScrewModelError,
     SpreadCoverage,
     StillStretch,
 )
-from experiments.articulation_estimation.beliefs import BeliefCondition, FakedBelief
+from experiments.articulation_estimation.beliefs import (
+    BeliefCondition,
+    JointBelief,
+    PartBoundingBox,
+)
 from experiments.articulation_estimation.runner import RBOExperiment
 from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
 from semantic_digital_twin.articulation_estimation.observations import (
@@ -514,11 +519,14 @@ def test_experiment_recovers_a_joint_recorded_three_times(
             for coverage in (
                 partial_fit.estimated_correlation_coverage,
                 partial_fit.sensor_correlation_coverage,
+                partial_fit.model_error_coverage,
             ):
                 assert 0.0 <= coverage.inner_share <= coverage.outer_share <= 1.0
-            assert len(partial_fit.belief_fits) == 3 * 4
+            assert {fit.condition for fit in partial_fit.belief_fits} == set(
+                BeliefCondition
+            )
             for belief_fit in partial_fit.belief_fits:
-                if belief_fit.condition == BeliefCondition.RIGHT:
+                if belief_fit.condition == BeliefCondition.OTHER_RECORDING:
                     assert belief_fit.prediction_errors.median_meters < 0.01
         assert len(result.hypothesis_sets) == 3 * 4
         for hypothesis_set in result.hypothesis_sets:
@@ -539,11 +547,13 @@ def test_handle_of_a_door_is_its_far_edge_at_mid_height(tmp_path: Path):
     (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
     joint = revolute_joint()
 
-    handle = Handle.from_motion(
+    handle = HandlePoint.from_motion(
         motion=motion, screw_axis_entries=joint.screw_axis_entries
     )
 
-    surface = motion.joint.child_mesh.surface_points(count=Handle.surface_point_count)
+    surface = motion.joint.child_mesh.surface_points(
+        count=HandlePoint.surface_point_count
+    )
     first = motion.observations.parent_T_child_stack[0]
     placed = surface @ first[:3, :3].T + first[:3, 3]
     handle_placed = first[:3, :3] @ handle.point + first[:3, 3]
@@ -551,6 +561,52 @@ def test_handle_of_a_door_is_its_far_edge_at_mid_height(tmp_path: Path):
     radial = lambda points: np.linalg.norm((points - axis_point)[..., :2], axis=-1)
     assert radial(handle_placed) == pytest.approx(radial(placed).max(), abs=0.01)
     assert abs(handle_placed[2] - placed[:, 2].mean()) <= 0.25 * np.ptp(placed[:, 2])
+
+
+def test_a_door_turning_at_its_edge_matches_its_mesh(tmp_path: Path):
+    """
+    A door whose hinge runs along its edge holds its handle within its mesh's extent.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=1
+    )
+    (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
+    joint = revolute_joint()
+
+    full_fit = FullFit(
+        motion=motion,
+        noise=ObservationNoise(
+            position_standard_deviation=0.001, orientation_standard_deviation=0.005
+        ),
+        screw_axis_entries=joint.screw_axis_entries,
+        positions=joint.positions,
+        seconds=0.0,
+    )
+
+    assert full_fit.mesh_matches_recording
+
+
+def test_a_hinge_far_from_the_mesh_does_not_match_it(tmp_path: Path):
+    """
+    A hinge two meters from the mesh, as a mesh placed on the wrong side of its marker
+    set gives, puts the handle farther from the hinge than the mesh is long.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=1
+    )
+    (motion,) = rbo.joint_motions(interaction=rbo.interactions[0])
+
+    full_fit = FullFit(
+        motion=motion,
+        noise=ObservationNoise(
+            position_standard_deviation=0.001, orientation_standard_deviation=0.005
+        ),
+        screw_axis_entries=np.array([0.0, 0.0, 1.0, 0.0, -2.0, 0.0]),
+        positions=revolute_joint().positions,
+        seconds=0.0,
+    )
+
+    assert not full_fit.mesh_matches_recording
 
 
 @pytest.mark.parametrize(
@@ -561,7 +617,7 @@ def test_true_screw_axis_predicts_the_motion_exactly(joint: SyntheticJoint):
     Without noise, the screw axis that moved the child predicts its handle exactly, from
     any observation on and whatever its scale.
     """
-    handle = Handle(point=np.array([0.2, 0.0, 0.1]))
+    handle = HandlePoint(point=np.array([0.2, 0.0, 0.1]))
 
     errors = PredictionErrors.from_screw_axis(
         screw_axis_entries=2.5 * joint.screw_axis_entries,
@@ -588,7 +644,7 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
         screw_axis_entries=tilted,
         parent_T_child_stack=joint.parent_T_child_stack,
         start=0,
-        handle=Handle(point=np.array([0.0, 0.0, 0.15])),
+        handle=HandlePoint(point=np.array([0.0, 0.0, 0.15])),
     )
 
     assert 0.0 < errors.median_meters < errors.largest_meters
@@ -596,19 +652,39 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
 
 # %% How sure a fit is
 @pytest.mark.parametrize("correlation", [0.0, 0.8])
-def test_still_stretch_correlation_time_of_autoregressive_noise(correlation: float):
+def test_still_stretch_correlation_of_autoregressive_noise(correlation: float):
     r"""
-    Noise each correlated with the one before by :math:`\phi` stays correlated over
-    :math:`(1 + \phi) / (1 - \phi)` observations.
+    Noise at 100 Hz, each value correlated with the one before by :math:`\phi`, stays
+    correlated over :math:`(1 + \phi) / (1 - \phi)` observations of 0.01 s.
     """
     random_numbers = np.random.default_rng(8)
     noise = np.zeros((20_000, 3))
     for index in range(1, len(noise)):
         noise[index] = correlation * noise[index - 1] + random_numbers.normal(size=3)
 
-    assert StillStretch.correlation_time(values=noise) == pytest.approx(
-        (1 + correlation) / (1 - correlation), rel=0.15
-    )
+    assert StillStretch.correlation_seconds(
+        values=noise, seconds_per_observation=0.01
+    ) == pytest.approx(0.01 * (1 + correlation) / (1 - correlation), rel=0.15)
+
+
+def test_still_stretch_counts_slow_correlation_under_white_noise():
+    r"""
+    Half white noise and half noise correlated with the one before by 0.95 stays
+    correlated over :math:`0.5 \cdot 39 + 0.5 = 20` observations, though its correlation
+    at lag one suggests fewer than three. Means over 100 observations count all but
+    :math:`2 \sum_k k \rho_k / 100 = 2 \cdot 190 / 100 = 3.8` of them.
+    """
+    random_numbers = np.random.default_rng(9)
+    slow = np.zeros((40_000, 3))
+    for index in range(1, len(slow)):
+        slow[index] = 0.95 * slow[index - 1] + np.sqrt(
+            1 - 0.95**2
+        ) * random_numbers.normal(size=3)
+    noise = np.sqrt(0.5) * slow + np.sqrt(0.5) * random_numbers.normal(size=slow.shape)
+
+    assert StillStretch.correlation_seconds(
+        values=noise, seconds_per_observation=0.01
+    ) == pytest.approx(0.01 * (20 - 3.8), rel=0.1)
 
 
 def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
@@ -646,7 +722,7 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
         fit=fit,
         error_correlation=EstimatedErrorCorrelation(),
         parent_T_child_stack=stack,
-        handle=Handle(point=np.array([0.0, 0.3, 0.0])),
+        handle=HandlePoint(point=np.array([0.0, 0.3, 0.0])),
         tracker_noise=noise,
     )
 
@@ -654,29 +730,78 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
     assert coverage.outer_share > 0.85
 
 
-# %% Faked beliefs
-def belief_of(*, joint: SyntheticJoint, condition: BeliefCondition) -> FakedBelief:
+def test_model_error_is_its_floor_at_the_last_fitted_pose_and_grows_with_travel():
     """
-    :return: The belief of ``condition`` about ``joint``, made from its true screw axis,
-        with its handle at (0.2, 0.3, 0.1) in the parent frame.
+    The model error's variance is its floor squared plus the squared share of the
+    distance the handle travelled past the last fitted pose, the same in every
+    direction.
     """
-    return FakedBelief.from_screw_axis(
+    model_error = ScrewModelError(floor_standard_deviation=0.001, travel_share=0.1)
+
+    covariances = model_error.covariances(travel_distances=np.array([0.0, 0.2]))
+
+    assert_allclose(covariances[0], 0.001**2 * np.eye(3))
+    assert_allclose(covariances[1], (0.001**2 + 0.02**2) * np.eye(3))
+
+
+# %% Beliefs from another recording
+def unit_cube_box() -> PartBoundingBox:
+    """
+    :return: The box of the corners of a unit cube centred at the origin.
+    """
+    corners = np.array(
+        [[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)]
+    )
+    return PartBoundingBox.from_points(points=corners)
+
+
+def belief_of(
+    *, joint: SyntheticJoint, condition: BeliefCondition, off_angle: float = 0.0
+) -> JointBelief:
+    """
+    :return: The belief of ``condition`` made from ``joint``'s true screw axis as another
+        recording's, with its handle point at (0.2, 0.3, 0.1) and a unit cube's box.
+    """
+    return JointBelief.from_other_recording(
         condition=condition,
         kind=joint.kind,
         screw_axis_entries=joint.screw_axis_entries,
         handle_point=np.array([0.2, 0.3, 0.1]),
+        bounding_box=unit_cube_box(),
+        off_angle=off_angle,
+        off_distance=0.05,
         random_numbers=np.random.default_rng(10),
     )
+
+
+def test_a_box_gives_a_hinge_on_each_edge_and_a_slide_along_each_axis():
+    """
+    A box has twelve edges to turn about and three axes to slide along; each edge
+    hinge's line runs through two of its corners.
+    """
+    box = unit_cube_box()
+
+    hinges = box.edge_hinges
+
+    assert len(hinges) == 12
+    assert len(box.axis_slides) == 3
+    for hinge in hinges:
+        entries = np.asarray(hinge.to_np(), dtype=float).ravel()[:6]
+        point = np.cross(entries[:3], entries[3:])
+        assert_allclose(np.abs(point[np.abs(entries[:3]) < 0.5]), 0.5, atol=1e-9)
 
 
 @pytest.mark.parametrize(
     "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
 )
-def test_a_right_belief_costs_nothing_at_the_true_axis(joint: SyntheticJoint):
+def test_a_belief_from_another_recording_costs_nothing_at_its_axis(
+    joint: SyntheticJoint,
+):
     """
-    A right belief is made from the axis it is about.
+    A belief from another recording is that recording's axis, of the same kind.
     """
-    belief = belief_of(joint=joint, condition=BeliefCondition.RIGHT)
+    belief = belief_of(joint=joint, condition=BeliefCondition.OTHER_RECORDING)
+
     assert belief.prior.is_revolute is (joint.kind == JointKind.REVOLUTE)
     assert belief.prior.cost(
         screw_axis_entries=joint.screw_axis_entries,
@@ -689,30 +814,87 @@ def test_a_right_belief_costs_nothing_at_the_true_axis(joint: SyntheticJoint):
 )
 def test_a_belief_that_is_off_is_turned_by_its_angle(joint: SyntheticJoint):
     """
-    A belief that is off points :attr:`FakedBelief.off_angle` away from the true one.
+    A belief that is off points its angle away from the other recording's axis.
     """
-    right = belief_of(joint=joint, condition=BeliefCondition.RIGHT).prior.direction
-    off = belief_of(joint=joint, condition=BeliefCondition.OFF).prior.direction
+    off_angle = np.radians(10.0)
+    right = belief_of(
+        joint=joint, condition=BeliefCondition.OTHER_RECORDING
+    ).prior.direction
+    off = belief_of(
+        joint=joint, condition=BeliefCondition.OFF, off_angle=off_angle
+    ).prior.direction
+
     assert np.arccos(np.clip(right @ off, -1.0, 1.0)) == pytest.approx(
-        FakedBelief.off_angle, abs=1e-9
+        off_angle, abs=1e-9
     )
 
 
 @pytest.mark.parametrize(
     "joint", [revolute_joint(), prismatic_joint()], ids=["revolute", "prismatic"]
 )
-def test_a_wrong_belief_starts_the_handle_the_same_way(joint: SyntheticJoint):
+def test_a_wrong_belief_is_the_box_candidate_moving_the_handle_most_alike(
+    joint: SyntheticJoint,
+):
     """
-    A belief of the wrong kind moves the handle at first as the true joint does.
+    A belief of the wrong kind is the candidate of the box, of the other kind, that
+    starts the handle point moving most nearly as the other recording's axis does.
     """
     handle_point = np.array([0.2, 0.3, 0.1])
-    wrong = belief_of(joint=joint, condition=BeliefCondition.WRONG_KIND).prior
-    assert wrong.is_revolute is (joint.kind == JointKind.PRISMATIC)
-    true_velocity = joint.screw_axis_entries[3:] + np.cross(
-        joint.screw_axis_entries[:3], handle_point
+    entries = joint.screw_axis_entries
+    velocity = entries[3:] + np.cross(entries[:3], handle_point)
+    motion_direction = velocity / np.linalg.norm(velocity)
+    box = unit_cube_box()
+    candidates = (
+        box.axis_slides if joint.kind == JointKind.REVOLUTE else box.edge_hinges
     )
-    entries = wrong.screw_axis_entries
-    wrong_velocity = entries[3:] + np.cross(entries[:3], handle_point)
-    assert abs(true_velocity @ wrong_velocity) / (
-        np.linalg.norm(true_velocity) * np.linalg.norm(wrong_velocity)
-    ) == pytest.approx(1.0, abs=1e-9)
+
+    wrong = belief_of(joint=joint, condition=BeliefCondition.WRONG_KIND).prior
+
+    assert wrong.is_revolute is (joint.kind == JointKind.PRISMATIC)
+    assert JointBelief.alignment(
+        screw_axis=wrong.screw_axis,
+        handle_point=handle_point,
+        motion_direction=motion_direction,
+    ) == pytest.approx(
+        max(
+            JointBelief.alignment(
+                screw_axis=candidate,
+                handle_point=handle_point,
+                motion_direction=motion_direction,
+            )
+            for candidate in candidates
+        )
+    )
+
+
+def test_recordings_of_the_same_joint_share_frames_unless_a_marker_set_moved(
+    tmp_path: Path,
+):
+    """
+    Two recordings of the same door pass through each other's first pose; with the
+    child's marker set 10 cm further along the door, they no longer do.
+    """
+    rbo = SyntheticDataset(directory=tmp_path, joint=revolute_joint()).write(
+        interaction_count=2
+    )
+    first, second = [
+        FullFit.from_motion(
+            motion=rbo.joint_motions(interaction=interaction)[0],
+            initial_noise=ObservationNoise(
+                position_standard_deviation=0.001, orientation_standard_deviation=0.005
+            ),
+        )
+        for interaction in rbo.interactions
+    ]
+    moved_stack = second.motion.observations.parent_T_child_stack.copy()
+    moved_stack[:, :3, 3] += moved_stack[:, :3, 0] * 0.1
+    moved = replace(
+        second,
+        motion=replace(
+            second.motion,
+            observations=PoseObservations(parent_T_child_stack=moved_stack),
+        ),
+    )
+
+    assert first.shares_frames_with(other=second)
+    assert not first.shares_frames_with(other=moved)

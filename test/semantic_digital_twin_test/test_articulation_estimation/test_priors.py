@@ -13,7 +13,6 @@ import pytest
 from numpy.testing import assert_allclose
 
 from krrood_spatial_math.spatial_types import ScrewAxis, Vector3Dimensional
-from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
 from semantic_digital_twin.articulation_estimation.fits import (
     ScrewMotionFit,
     ScrewMotionParameters,
@@ -21,16 +20,12 @@ from semantic_digital_twin.articulation_estimation.fits import (
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
 )
-from semantic_digital_twin.articulation_estimation.priors import (
-    ArticulationPrior,
-    PriorWeight,
-)
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.refinement import (
     ScrewMotionRefinement,
     SoftL1Loss,
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
-    EstimatedErrorCorrelation,
     KnownErrorCorrelation,
 )
 from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
@@ -60,22 +55,34 @@ def true_belief(
         screw_axis=motion.parent_T_connection.dot(other=motion.screw_axis),
         direction_standard_deviation=np.radians(direction_degrees),
         line_standard_deviation=line,
+        pitch_standard_deviation=0.001,
+        rotation_rate_standard_deviation=0.02,
     )
 
 
 def slide_along(
-    *, direction: np.ndarray, direction_degrees: float
+    *, direction: np.ndarray, direction_degrees: float, rotation_rate: float = 0.02
 ) -> ArticulationPrior:
     """
     :return: A belief that the child slides along the unit ``direction``, in the parent
-        frame, without turning.
+        frame, turning by at most about ``rotation_rate`` rad per meter.
     """
     return ArticulationPrior(
         screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
             axis=Vector3Dimensional(*direction)
         ),
         direction_standard_deviation=np.radians(direction_degrees),
+        line_standard_deviation=0.05,
+        pitch_standard_deviation=0.001,
+        rotation_rate_standard_deviation=rotation_rate,
     )
+
+
+def correlation_of(*, observations: float) -> KnownErrorCorrelation:
+    """
+    :return: Errors correlated over ``observations`` observations, one per second.
+    """
+    return KnownErrorCorrelation(correlation_seconds=observations, observation_rate=1.0)
 
 
 def angle_between(*, first: np.ndarray, second: np.ndarray) -> float:
@@ -155,22 +162,55 @@ def test_a_belief_in_an_unnormalized_screw_axis_raises():
                 rotation_per_unit_position=Vector3Dimensional(0.0, 0.0, 2.0)
             ),
             direction_standard_deviation=0.1,
+            line_standard_deviation=0.05,
+            pitch_standard_deviation=0.001,
+            rotation_rate_standard_deviation=0.02,
         )
 
 
 # %% How much a belief counts
-def test_weight_is_the_correlation_time_times_the_covariance_factor():
+def test_a_belief_counts_more_the_longer_the_errors_stay_correlated():
     """
-    A belief counts as much as the observations' correlation time times how much more
-    their fits err than predicted.
+    Errors correlated over more observations carry less, so the same belief, 10° off,
+    pulls the fit of a short motion further towards it.
     """
-    errors = np.random.default_rng(0).normal(size=(200, 6))
-    weight = PriorWeight(
-        error_correlation=EstimatedErrorCorrelation(), covariance_factor=7.0
+    motion = replace(screw_motions()["revolute"], positions=np.linspace(0.0, 0.1, 12))
+    noise = ObservationNoise(
+        position_standard_deviation=0.003, orientation_standard_deviation=0.02
     )
-    assert weight.weight(standardized_errors=errors) == pytest.approx(
-        7.0 * screw_motion_least_squares.correlation_time(errors)
+    observations = motion.observe(noise=noise, seed=3)
+    belief = true_belief(motion=motion, direction_degrees=2.0, line=0.01)
+    tilted = replace(
+        belief,
+        screw_axis=ScrewAxis(
+            rotation_per_unit_position=Vector3Dimensional(
+                *(
+                    np.cos(np.radians(10.0)) * belief.direction
+                    + np.sin(np.radians(10.0)) * belief.tangent_basis[0]
+                )
+            ),
+            translation_per_unit_position=Vector3Dimensional(
+                *np.cross(
+                    belief.axis_point,
+                    np.cos(np.radians(10.0)) * belief.direction
+                    + np.sin(np.radians(10.0)) * belief.tangent_basis[0],
+                )
+            ),
+        ),
     )
+    without = ScrewMotionFit.fit(observations=observations, noise=noise)
+
+    angles = [
+        angle_between(
+            first=without.refined_with_prior(
+                prior=tilted, error_correlation=correlation_of(observations=count)
+            ).screw_axis.to_np()[:3],
+            second=tilted.direction,
+        )
+        for count in (1.0, 30.0)
+    ]
+
+    assert angles[1] < angles[0]
 
 
 def test_the_summed_loss_adds_the_weighted_prior_cost(tracker_noise: ObservationNoise):
@@ -220,12 +260,39 @@ def test_a_right_belief_pulls_the_fit_of_a_short_motion_towards_it():
         observations=observations,
         noise=noise,
         prior=true_belief(motion=motion, direction_degrees=5.0, line=0.05),
-        prior_weight=PriorWeight(
-            error_correlation=KnownErrorCorrelation(sensor_correlation_time=1.0),
-            covariance_factor=1.0,
-        ),
+        error_correlation=correlation_of(observations=1.0),
     )
 
     assert angle_between(
         first=with_belief.screw_axis.to_np()[:3], second=truth
     ) < angle_between(first=without.screw_axis.to_np()[:3], second=truth)
+
+
+def test_a_belief_in_a_slide_keeps_a_noisy_slide_from_turning():
+    """
+    The rotation a belief in a slide allows per meter of sliding keeps the fit of a
+    short, noisy slide from explaining the noise as a turn about a far axis.
+    """
+    motion = replace(screw_motions()["prismatic"], positions=np.linspace(0.0, 0.05, 12))
+    noise = ObservationNoise(
+        position_standard_deviation=0.003, orientation_standard_deviation=0.02
+    )
+    observations = motion.observe(noise=noise, seed=5)
+    belief = slide_along(
+        direction=motion.axis_direction_in_parent, direction_degrees=5.0
+    )
+
+    fit = ScrewMotionFit.fit_with_prior(
+        observations=observations,
+        noise=noise,
+        prior=belief,
+        error_correlation=correlation_of(observations=1.0),
+    )
+
+    entries = fit.screw_axis.to_np()
+    child_point = observations.parent_T_child_stack[0, :3, 3]
+    speed = np.linalg.norm(entries[3:] + np.cross(entries[:3], child_point))
+    assert (
+        np.linalg.norm(entries[:3]) / speed
+        < 3 * belief.rotation_rate_standard_deviation
+    )
