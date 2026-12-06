@@ -11,8 +11,9 @@ from __future__ import annotations
 import argparse
 import json
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from multiprocessing import Pool
+from multiprocessing.pool import Pool as ProcessPool
 from pathlib import Path
 
 import numpy as np
@@ -27,10 +28,15 @@ from experiments.articulation_estimation.evaluation import (
     FullFit,
     JointEvaluation,
     JointMotionResult,
+    UnexplainedPredictionErrors,
 )
 from krrood.adapters.json_serializer import to_json
 from krrood.patterns.called_positionally import called_positionally
 from semantic_digital_twin.articulation_estimation.observations import ObservationNoise
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    ModelError,
+    KnownErrorCorrelation,
+)
 
 
 # %% the experiment
@@ -78,6 +84,19 @@ class RBOExperiment:
     The noise assumed for the first fit of each motion, before it is estimated.
     """
 
+    tasks_per_process: int = 20
+    """
+    How many motions a process evaluates before a fresh one replaces it, so that the
+    memory its fits leave behind is freed.
+    """
+
+    model_error_pass_count: int = 3
+    """
+    How often :meth:`held_out_model_errors` measures the model error again with the one
+    measured last, starting from :attr:`RBODataset.model_error`: the spread of the axis
+    that the unexplained errors exclude depends on it.
+    """
+
     def run(self) -> list[JointMotionResult]:
         """
         :return: The evaluation of every joint motion that moved far enough and whose
@@ -89,7 +108,7 @@ class RBOExperiment:
             for interaction in self.dataset.interactions
             if self.object_names is None or interaction.object_name in self.object_names
         ]
-        with Pool(self.process_count) as pool:
+        with Pool(self.process_count, maxtasksperchild=self.tasks_per_process) as pool:
             full_fits = [
                 fit
                 for fits in pool.imap_unordered(self.full_fits, interactions)
@@ -110,8 +129,68 @@ class RBOExperiment:
             for fit in moved
             if fit.mesh_matches_recording
         ]
-        with Pool(self.process_count) as pool:
-            return list(pool.imap_unordered(JointEvaluation.evaluate, evaluations))
+        with Pool(self.process_count, maxtasksperchild=self.tasks_per_process) as pool:
+            model_errors = self.held_out_model_errors(
+                evaluations=evaluations, pool=pool
+            )
+            return list(
+                pool.imap_unordered(
+                    JointEvaluation.evaluate,
+                    [
+                        replace(
+                            evaluation,
+                            model_error=model_errors[
+                                evaluation.full_fit.motion.interaction.object_name
+                            ],
+                        )
+                        for evaluation in evaluations
+                    ],
+                )
+            )
+
+    def held_out_model_errors(
+        self, *, evaluations: list[JointEvaluation], pool: ProcessPool
+    ) -> dict[str, ModelError]:
+        """
+        :return: For each object of ``evaluations``, the model error measured from the
+            :meth:`JointEvaluation.unexplained_prediction_errors` of the other objects,
+            after :attr:`model_error_pass_count` passes over all of them;
+            :attr:`RBODataset.model_error` where there is no other object.
+        """
+        observation_rate = (
+            KnownErrorCorrelation.motion_capture_at_100_hz().observation_rate
+        )
+        model_error = RBODataset.model_error
+        samples = []
+        for _ in range(self.model_error_pass_count):
+            samples = [
+                sample
+                for motion_samples in pool.imap_unordered(
+                    JointEvaluation.unexplained_prediction_errors,
+                    [
+                        replace(evaluation, model_error=model_error)
+                        for evaluation in evaluations
+                    ],
+                )
+                for sample in motion_samples
+            ]
+            model_error = UnexplainedPredictionErrors.measured_model_error(
+                samples=samples, observation_rate=observation_rate
+            )
+        held_out = {}
+        for object_name in {
+            evaluation.full_fit.motion.interaction.object_name
+            for evaluation in evaluations
+        }:
+            others = [sample for sample in samples if sample.object_name != object_name]
+            held_out[object_name] = (
+                UnexplainedPredictionErrors.measured_model_error(
+                    samples=others, observation_rate=observation_rate
+                )
+                if others
+                else RBODataset.model_error
+            )
+        return held_out
 
     @classmethod
     def other_recording_screw_axis_entries(

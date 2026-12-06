@@ -127,6 +127,27 @@ class KnownErrorCorrelation(ErrorCorrelation):
     def thinned(self, *, stride: int) -> Self:
         return replace(self, observation_rate=self.observation_rate / stride)
 
+    def correlations(self, *, lags: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        r"""
+        :param lags: How many observations apart two errors are.
+        :return: Their correlation :math:`\phi^k` at each lag :math:`k`, for the
+            correlation :math:`\phi = (\tau - 1) / (\tau + 1)` from one observation to
+            the next that gives the :attr:`correlation_observations` :math:`\tau`.
+        """
+        tau = self.correlation_observations
+        return ((tau - 1.0) / (tau + 1.0)) ** lags
+
+    @property
+    def decay_seconds(self) -> float:
+        """
+        The time over which the correlation of :meth:`correlations` falls by a factor
+        :math:`e`, zero for errors correlated no longer than one observation.
+        """
+        tau = self.correlation_observations
+        if tau == 1.0:
+            return 0.0
+        return float(-1.0 / (self.observation_rate * np.log((tau - 1.0) / (tau + 1.0))))
+
     @classmethod
     def motion_capture_at_100_hz(cls) -> Self:
         """
@@ -157,19 +178,50 @@ class ModelError:
     How long the errors stay correlated.
     """
 
+    def spanned_variance_share(self, *, span_seconds: float) -> float:
+        r"""
+        :param span_seconds: How long the stretch of a fit lasts.
+        :return: The share of the variance that varies within the stretch: the mean of
+            :math:`1 - \rho` over its pairs of times, :math:`1 - 2/x + 2(1 - e^{-x})/x^2`
+            for :math:`x` the span in :attr:`KnownErrorCorrelation.decay_seconds`.
+        """
+        decay_seconds = self.error_correlation.decay_seconds
+        if decay_seconds == 0.0:
+            return 1.0
+        if span_seconds == 0.0:
+            return 0.0
+        spans = span_seconds / decay_seconds
+        return float(1.0 - 2.0 / spans - 2.0 * np.expm1(-spans) / spans**2)
+
     def noise_added_to(
-        self, *, noise: ObservationNoise, noise_correlation_time: float, stride: int
+        self,
+        *,
+        noise: ObservationNoise,
+        noise_correlation_time: float,
+        stride: int,
+        spanned_observation_count: int,
     ) -> ObservationNoise:
         r"""
         :param noise: The sensor's noise.
         :param noise_correlation_time: How long it stays correlated, in observations at
             ``stride``, by which a fit tempers its loss.
+        :param spanned_observation_count: How many observations the fit spans, at the
+            :attr:`KnownErrorCorrelation.observation_rate` of :attr:`error_correlation`.
         :return: The noise :math:`\sigma` with :math:`\sigma^2 \tau = \sigma_n^2 \tau +
-            \sigma_m^2 \tau_m` for this error's correlation time :math:`\tau_m` at
-            ``stride``: the variance of the errors' long-run mean, tempered the same way.
+            s \sigma_m^2 \tau_m`, for the :meth:`spanned_variance_share` :math:`s` and
+            this error's correlation time :math:`\tau_m` at ``stride``, at most the span:
+            the variance of the errors' long-run mean within the span, tempered alike.
         """
+        correlation = self.error_correlation.thinned(stride=stride)
+        span_seconds = (spanned_observation_count - 1) / (
+            self.error_correlation.observation_rate
+        )
         ratio = (
-            self.error_correlation.thinned(stride=stride).correlation_observations
+            self.spanned_variance_share(span_seconds=span_seconds)
+            * min(
+                correlation.correlation_observations,
+                max(span_seconds * correlation.observation_rate, 1.0),
+            )
             / noise_correlation_time
         )
         return ObservationNoise(

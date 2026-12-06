@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 from scipy.spatial.transform import RigidTransform, Rotation
+from scipy.optimize import least_squares
 from scipy.stats import chi2
 from typing_extensions import Self
 
@@ -207,49 +208,6 @@ def skew_symmetric_matrices(
 
 
 @dataclass(kw_only=True)
-class ScrewModelError:
-    """
-    How far a real joint's handle strays from the motion along any screw axis, as an
-    isotropic spread that grows with how far the handle travels past the last fitted
-    pose: the play of a hinge, a drawer wobbling in a hand, markers on a flexing part.
-    """
-
-    floor_standard_deviation: float
-    """
-    The spread at the last fitted pose, in meters.
-    """
-
-    travel_share: float
-    """
-    The spread added per meter the handle travels past the last fitted pose.
-    """
-
-    @classmethod
-    def measured_on_rbo(cls, *, kind: JointKind) -> Self:
-        """
-        :return: The model error of the RBO dataset's joints of ``kind``, fitted to the
-            handle coverage of fits without a belief at 10, 25 and 50 % of each motion.
-        """
-        if kind == JointKind.REVOLUTE:
-            return cls(floor_standard_deviation=0.00098, travel_share=0.036)
-        return cls(floor_standard_deviation=0.0235, travel_share=0.016)
-
-    def covariances(
-        self, *, travel_distances: npt.NDArray[np.float64]
-    ) -> npt.NDArray[np.float64]:
-        """
-        :param travel_distances: How far the handle has travelled past the last fitted
-            pose, shape (n,), in meters.
-        :return: The spread at each, shape (n, 3, 3).
-        """
-        variances = (
-            self.floor_standard_deviation**2
-            + (self.travel_share * travel_distances) ** 2
-        )
-        return variances[:, None, None] * np.eye(3)
-
-
-@dataclass(kw_only=True)
 class HandleSpread:
     """
     Where a screw axis predicts the handle from the last fitted pose on, at every
@@ -291,38 +249,43 @@ class HandleSpread:
         start: int,
         handle: HandlePoint,
         tracker_noise: ObservationNoise,
-        model_error: ScrewModelError | None,
+        tracker_correlation: KnownErrorCorrelation,
+        model_error: ModelError,
     ) -> Self:
         """
         :param screw_axis_covariance: The covariance of ``screw_axis_entries``, shape
             (6, 6).
         :param start: The last observation the fit saw.
         :param tracker_noise: The noise of each recorded pose.
-        :param model_error: The joint's departure from a screw, added to the spread, if
-            any.
+        :param tracker_correlation: How long the noise stays correlated.
+        :param model_error: The joint's departure from a screw.
+
+        The errors at the start and at a prediction differ the less, the closer they are
+        in time, by :meth:`KnownErrorCorrelation.correlations`.
         """
         point = np.r_[handle.point, 1.0]
 
-        def sampled_points(
+        def sampled_poses(
             entries: npt.NDArray[np.float64],
         ) -> npt.NDArray[np.float64]:
             """
-            :return: Every :attr:`sampling_step`-th handle predicted from ``start`` on.
+            :return: Every :attr:`sampling_step`-th pose predicted from ``start`` on.
             """
-            return (
-                PredictionErrors.predicted_poses(
-                    screw_axis_entries=entries,
-                    parent_T_child_stack=parent_T_child_stack,
-                    start=start,
-                )[:: cls.sampling_step]
-                @ point
-            )[:, :3]
+            return PredictionErrors.predicted_poses(
+                screw_axis_entries=entries,
+                parent_T_child_stack=parent_T_child_stack,
+                start=start,
+            )[:: cls.sampling_step]
 
-        points = sampled_points(screw_axis_entries)
+        poses = sampled_poses(screw_axis_entries)
+        points = (poses @ point)[:, :3]
         jacobian = np.stack(
             [
                 (
-                    sampled_points(screw_axis_entries + cls.difference_step * unit)
+                    (
+                        sampled_poses(screw_axis_entries + cls.difference_step * unit)
+                        @ point
+                    )[:, :3]
                     - points
                 )
                 / cls.difference_step
@@ -330,24 +293,19 @@ class HandleSpread:
             ],
             axis=-1,
         )
-        covariances = jacobian @ screw_axis_covariance @ np.swapaxes(
-            jacobian, 1, 2
-        ) + SpreadCoverage.tracker_covariance(
-            poses=PredictionErrors.predicted_poses(
-                screw_axis_entries=screw_axis_entries,
-                parent_T_child_stack=parent_T_child_stack,
-                start=start,
-            )[:: cls.sampling_step],
-            start_pose=parent_T_child_stack[start],
-            handle=handle,
-            noise=tracker_noise,
-        )
-        if model_error is not None:
-            covariances = covariances + model_error.covariances(
-                travel_distances=np.r_[
-                    0.0,
-                    np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1)),
-                ]
+        lags = np.arange(len(points)) * float(cls.sampling_step)
+        covariances = jacobian @ screw_axis_covariance @ np.swapaxes(jacobian, 1, 2)
+        for noise, correlation in (
+            (tracker_noise, tracker_correlation),
+            (model_error.standard_deviations, model_error.error_correlation),
+        ):
+            covariances = covariances + (1.0 - correlation.correlations(lags=lags))[
+                :, None, None
+            ] * SpreadCoverage.handle_noise_covariance(
+                poses=poses,
+                start_pose=parent_T_child_stack[start],
+                handle=handle,
+                noise=noise,
             )
         return cls(points=points, covariances=covariances)
 
@@ -448,13 +406,15 @@ class SpreadCoverage:
         parent_T_child_stack: npt.NDArray[np.float64],
         handle: HandlePoint,
         tracker_noise: ObservationNoise,
-        model_error: ScrewModelError | None = None,
+        tracker_correlation: KnownErrorCorrelation,
+        model_error: ModelError,
     ) -> Self:
         """
         :param fit: A fit of the first observations of ``parent_T_child_stack``.
         :param tracker_noise: The noise of each recorded pose.
-        :param model_error: The joint's departure from a screw, added to the spread, if
-            any.
+        :param tracker_correlation: How long the noise stays correlated.
+        :param model_error: The joint's departure from a screw, added to the spread, see
+            :meth:`HandleSpread.from_screw_axis`.
         :return: The coverage of the handles predicted from the fit's last observation on.
         """
         start = len(fit.observations.parent_T_child_stack) - 1
@@ -468,6 +428,7 @@ class SpreadCoverage:
                 start=start,
                 handle=handle,
                 tracker_noise=tracker_noise,
+                tracker_correlation=tracker_correlation,
                 model_error=model_error,
             ),
             parent_T_child_stack=parent_T_child_stack,
@@ -476,7 +437,7 @@ class SpreadCoverage:
         )
 
     @classmethod
-    def tracker_covariance(
+    def handle_noise_covariance(
         cls,
         *,
         poses: npt.NDArray[np.float64],
@@ -487,7 +448,8 @@ class SpreadCoverage:
         """
         :param poses: The predicted poses of the child, shape (n, 4, 4).
         :param start_pose: The recorded pose they start from.
-        :return: The covariance of the handle's error, shape (n, 3, 3), from the noise of
+        :param noise: Independent errors of each recorded pose.
+        :return: The covariance of the handle's error, shape (n, 3, 3), from the errors of
             the start pose carried along to each prediction and of each recorded pose.
         """
 
@@ -616,6 +578,225 @@ class StillStretch:
         means = centered[: batch_count * batch].reshape(batch_count, batch, -1).mean(1)
         observations = np.mean(batch * means.var(axis=0, ddof=1) / centered.var(axis=0))
         return float(observations * seconds_per_observation)
+
+
+# %% the model error
+
+
+@dataclass(kw_only=True)
+class UnexplainedPredictionErrors:
+    """
+    The variance of the errors of a prediction of the child's pose from the last fitted
+    observation on that neither the spread of the predicting screw axis nor the
+    tracker's noise explains: how far the joint strays from a screw, at every
+    :attr:`HandleSpread.sampling_step`-th later observation.
+    """
+
+    object_name: str
+    """
+    The name of the object whose motion was predicted.
+    """
+
+    kind: JointKind
+    """
+    The kind of its joint.
+    """
+
+    lag_seconds: npt.NDArray[np.float64]
+    """
+    How long after the last fitted observation each prediction lies.
+    """
+
+    position_variances: npt.NDArray[np.float64]
+    """
+    The unexplained variance of each entry of the child's position, in square meters.
+    """
+
+    orientation_variances: npt.NDArray[np.float64]
+    """
+    The unexplained variance of each entry of its orientation, in square radians.
+    """
+
+    @classproperty
+    def lag_bin_edges(cls) -> npt.NDArray[np.float64]:
+        """
+        The edges of the ranges of lags, in seconds, within which
+        :meth:`measured_model_error` averages the unexplained variances.
+        """
+        return np.geomspace(0.1, 5.0, 12)
+
+    @classmethod
+    def from_screw_axis(
+        cls,
+        *,
+        motion: JointMotion,
+        screw_axis_entries: npt.NDArray[np.float64],
+        screw_axis_covariance: npt.NDArray[np.float64],
+        start: int,
+        tracker_noise: ObservationNoise,
+        tracker_correlation: KnownErrorCorrelation,
+    ) -> Self:
+        """
+        :param screw_axis_covariance: The covariance of ``screw_axis_entries``, shape
+            (6, 6).
+        :param start: The last observation the fit saw.
+        :param tracker_noise: The noise of each recorded pose.
+        :param tracker_correlation: How long the noise stays correlated.
+        :return: The squared errors per entry less the spread of the axis and of the
+            tracker's noise at the start and at each prediction, see
+            :meth:`HandleSpread.from_screw_axis`.
+        """
+        stack = motion.observations.parent_T_child_stack
+
+        def sampled_poses(
+            entries: npt.NDArray[np.float64],
+        ) -> npt.NDArray[np.float64]:
+            """
+            :return: Every :attr:`HandleSpread.sampling_step`-th pose predicted from
+                ``start`` on.
+            """
+            return PredictionErrors.predicted_poses(
+                screw_axis_entries=entries, parent_T_child_stack=stack, start=start
+            )[:: HandleSpread.sampling_step]
+
+        predicted = sampled_poses(screw_axis_entries)
+        recorded = stack[start:][:: HandleSpread.sampling_step]
+
+        def pose_differences(
+            poses: npt.NDArray[np.float64],
+        ) -> npt.NDArray[np.float64]:
+            """
+            :return: The position then the rotation, in the parent frame, from the
+                predicted poses to ``poses``, shape (n, 6).
+            """
+            return np.hstack(
+                [
+                    poses[:, :3, 3] - predicted[:, :3, 3],
+                    Rotation.from_matrix(
+                        poses[:, :3, :3] @ np.swapaxes(predicted[:, :3, :3], 1, 2)
+                    ).as_rotvec(),
+                ]
+            )
+
+        errors = pose_differences(recorded)
+        jacobian = np.stack(
+            [
+                pose_differences(
+                    sampled_poses(
+                        screw_axis_entries + HandleSpread.difference_step * unit
+                    )
+                )
+                / HandleSpread.difference_step
+                for unit in np.eye(6)
+            ],
+            axis=-1,
+        )
+        axis_variances = np.einsum(
+            "nic,cd,nid->ni", jacobian, screw_axis_covariance, jacobian
+        )
+        lags = np.arange(len(predicted)) * float(HandleSpread.sampling_step)
+        tracker_share = 2.0 * (1.0 - tracker_correlation.correlations(lags=lags))
+        unexplained = errors**2 - axis_variances
+        return cls(
+            object_name=motion.interaction.object_name,
+            kind=motion.joint.kind,
+            lag_seconds=motion.times[start:][:: HandleSpread.sampling_step]
+            - motion.times[start],
+            position_variances=np.mean(unexplained[:, :3], axis=1)
+            - tracker_share * tracker_noise.position_standard_deviation**2,
+            orientation_variances=np.mean(unexplained[:, 3:], axis=1)
+            - tracker_share * tracker_noise.orientation_standard_deviation**2,
+        )
+
+    @classmethod
+    def unexplained_variance_curves(
+        cls, *, samples: list[Self]
+    ) -> npt.NDArray[np.float64]:
+        """
+        :return: Over the objects of ``samples``, the median of each object's mean lag,
+            position and orientation variance within each range of
+            :attr:`lag_bin_edges`, shape (3, ranges); NaN where no object has enough.
+        """
+        edges = cls.lag_bin_edges
+        means = []
+        for name in sorted({sample.object_name for sample in samples}):
+            own = [sample for sample in samples if sample.object_name == name]
+            values = np.stack(
+                [
+                    np.concatenate([sample.lag_seconds for sample in own]),
+                    np.concatenate([sample.position_variances for sample in own]),
+                    np.concatenate([sample.orientation_variances for sample in own]),
+                ]
+            )
+            bins = np.digitize(values[0], edges)
+            means.append(
+                [
+                    (
+                        values[:, bins == index].mean(axis=1)
+                        if np.sum(bins == index) >= cls.smallest_bin_count
+                        else np.full(3, np.nan)
+                    )
+                    for index in range(1, len(edges))
+                ]
+            )
+        return np.nanmedian(np.array(means), axis=0).T
+
+    @classproperty
+    def smallest_bin_count(cls) -> int:
+        """
+        The fewest variances whose mean counts for an object's range of lags.
+        """
+        return 5
+
+    @classmethod
+    def measured_model_error(
+        cls, *, samples: list[Self], observation_rate: float
+    ) -> ModelError:
+        r"""
+        :param observation_rate: How many observations arrive per second.
+        :return: The model error whose variance between the start and a prediction,
+            :math:`2 \sigma^2 (1 - e^{-t/\theta})` after :math:`t` with one decay time
+            :math:`\theta` for both, fits the :meth:`unexplained_variance_curves` best by
+            relative least squares, so that no single object sets it.
+        """
+        curves = cls.unexplained_variance_curves(samples=samples)
+        measured = np.all(np.isfinite(curves), axis=0) & np.all(
+            curves[1:] > 0.0, axis=0
+        )
+        lags, variances = curves[0, measured], curves[1:, measured]
+
+        def relative_misfits(
+            parameters: npt.NDArray[np.float64],
+        ) -> npt.NDArray[np.float64]:
+            """
+            :return: The misfit of each measured variance relative to it, for the
+                standard deviations then the decay time in ``parameters``.
+            """
+            shares = 2.0 * (1.0 - np.exp(-lags / parameters[2]))
+            return (
+                np.outer(parameters[:2] ** 2, shares) - variances
+            ).ravel() / variances.ravel()
+
+        position, orientation, decay_seconds = least_squares(
+            relative_misfits,
+            x0=[0.004, 0.01, 0.5],
+            x_scale=[0.001, 0.01, 0.5],
+            bounds=(0.0, np.inf),
+        ).x
+        return ModelError(
+            standard_deviations=ObservationNoise(
+                position_standard_deviation=float(position),
+                orientation_standard_deviation=float(orientation),
+            ),
+            error_correlation=KnownErrorCorrelation(
+                correlation_seconds=float(
+                    1.0
+                    / np.tanh(0.5 / (decay_seconds * observation_rate))
+                    / observation_rate
+                ),
+                observation_rate=observation_rate,
+            ),
+        )
 
 
 # %% fits of whole interactions
@@ -911,8 +1092,7 @@ class HypothesisSetShare:
     """
     How often the recorded handle lies within the spread of the set's prediction: the
     hypotheses' handle spreads weighed by their probabilities, see
-    :meth:`HandleSpread.mixture`, each with its kind's
-    :meth:`ScrewModelError.measured_on_rbo`.
+    :meth:`HandleSpread.mixture`, each with its own model error.
     """
 
 
@@ -1002,8 +1182,8 @@ class PartialFitResult:
 
     model_error_coverage: SpreadCoverage
     """
-    The same with the correlation of the motion capture and the joint kind's
-    :meth:`ScrewModelError.measured_on_rbo` added to the spread.
+    The same with the correlation of the motion capture and the joint kind's model error
+    added to the spread.
     """
 
     tracker_noise_prediction_errors: PredictionErrors
@@ -1102,6 +1282,11 @@ class JointMotionResult:
     motion goes on; none without another recording.
     """
 
+    model_error: ModelError
+    """
+    How far the joint strays from a screw motion, as the hypotheses assumed.
+    """
+
 
 @dataclass(kw_only=True)
 class JointEvaluation:
@@ -1146,8 +1331,8 @@ class JointEvaluation:
 
     model_error: ModelError = field(default_factory=lambda: RBODataset.model_error)
     """
-    How far the joints stray from a screw motion, which every hypothesis of a set weighs
-    the errors by.
+    How far the joint strays from a screw motion: every hypothesis weighs the errors by
+    it, and its handle spread includes it.
     """
 
     @classproperty
@@ -1156,6 +1341,21 @@ class JointEvaluation:
         The observations between updates of a hypothesis set: 10 Hz at 100 Hz.
         """
         return 10
+
+    @cached_property
+    def observation_counts(self) -> list[int]:
+        """
+        How many observations reach each of :attr:`excursion_fractions`, at least as
+        many as a fit needs.
+        """
+        excursion = self.full_fit.excursion
+        return [
+            max(
+                int(np.argmax(excursion >= fraction * excursion[-1]) + 1),
+                PoseObservations.required_observation_count,
+            )
+            for fraction in self.excursion_fractions
+        ]
 
     def evaluate(self) -> JointMotionResult:
         """
@@ -1166,13 +1366,7 @@ class JointEvaluation:
             motion=motion, screw_axis_entries=self.full_fit.screw_axis_entries
         )
         excursion = self.full_fit.excursion
-        counts = [
-            max(
-                int(np.argmax(excursion >= fraction * excursion[-1]) + 1),
-                PoseObservations.required_observation_count,
-            )
-            for fraction in self.excursion_fractions
-        ]
+        counts = self.observation_counts
         return JointMotionResult(
             interaction_name=motion.interaction.name,
             object_name=motion.interaction.object_name,
@@ -1200,6 +1394,7 @@ class JointEvaluation:
             competing_beliefs=self.competing_beliefs_result(
                 handle=handle, observation_counts=counts
             ),
+            model_error=self.model_error,
         )
 
     def partial_fit_result(
@@ -1229,16 +1424,15 @@ class JointEvaluation:
                 parent_T_child_stack=stack,
                 handle=handle,
                 tracker_noise=RBODataset.tracker_noise,
+                tracker_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
                 model_error=model_error,
             )
             for error_correlation, model_error in (
-                (EstimatedErrorCorrelation(), None),
-                (KnownErrorCorrelation.motion_capture_at_100_hz(), None),
+                (EstimatedErrorCorrelation(), ModelError.none()),
+                (KnownErrorCorrelation.motion_capture_at_100_hz(), ModelError.none()),
                 (
                     KnownErrorCorrelation.motion_capture_at_100_hz(),
-                    ScrewModelError.measured_on_rbo(
-                        kind=self.full_fit.motion.joint.kind
-                    ),
+                    self.model_error,
                 ),
             )
         ]
@@ -1437,8 +1631,8 @@ class JointEvaluation:
     ) -> HandleSpread | None:
         """
         :param start: The last observation the hypothesis saw.
-        :return: Its handle spread with the :meth:`ScrewModelError.measured_on_rbo` of
-            its kind, none where its posterior is not normal.
+        :return: Its handle spread with its model error, none where its posterior is not
+            normal.
         """
         if hypothesis.screw_axis_covariance_matrix is None:
             return None
@@ -1449,14 +1643,54 @@ class JointEvaluation:
             start=start,
             handle=handle,
             tracker_noise=RBODataset.tracker_noise,
-            model_error=ScrewModelError.measured_on_rbo(
-                kind=(
-                    JointKind.REVOLUTE
-                    if hypothesis.prior.is_revolute
-                    else JointKind.PRISMATIC
-                )
-            ),
+            tracker_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+            model_error=hypothesis.model_error,
         )
+
+    def unexplained_prediction_errors(self) -> list[UnexplainedPredictionErrors]:
+        """
+        :return: Those of the hypothesis of the belief from another recording, updated
+            at each of :attr:`observation_counts` in turn and weighing the errors by
+            :attr:`model_error`, where its posterior is normal; none without
+            :attr:`other_recording_screw_axis_entries`.
+        """
+        if self.other_recording_screw_axis_entries is None:
+            return []
+        motion = self.full_fit.motion
+        belief = next(
+            belief
+            for belief, _ in self.beliefs()
+            if belief.condition == BeliefCondition.OTHER_RECORDING
+        )
+        hypothesis = ScrewMotionHypothesis(
+            prior=belief.prior,
+            prior_probability=1.0,
+            noise=RBODataset.tracker_noise,
+            model_error=self.model_error,
+            error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        )
+        samples = []
+        for count in self.observation_counts:
+            hypothesis.update(
+                observations=PoseObservations(
+                    parent_T_child_stack=motion.observations.parent_T_child_stack[
+                        :count
+                    ]
+                )
+            )
+            if hypothesis.screw_axis_covariance_matrix is None:
+                continue
+            samples.append(
+                UnexplainedPredictionErrors.from_screw_axis(
+                    motion=motion,
+                    screw_axis_entries=hypothesis.fit.screw_axis.to_np(),
+                    screw_axis_covariance=hypothesis.screw_axis_covariance_matrix,
+                    start=count - 1,
+                    tracker_noise=RBODataset.tracker_noise,
+                    tracker_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+                )
+            )
+        return samples
 
     def beliefs(self) -> list[tuple[JointBelief, tuple[float, float]]]:
         """

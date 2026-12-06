@@ -562,8 +562,13 @@ A real joint strays from any screw motion, as a drawer wobbles in the hand that 
 `ModelError` adds its spread $\sigma_m$ to the sensor's noise $\sigma_n$ for as many times as it stays
 correlated longer: each hypothesis weighs the errors by $\sigma^2 = \sigma_n^2 + \sigma_m^2 \tau_m / \tau_n$
 for the correlation times $\tau_m$ of the model error and $\tau_n$ of the noise, the variance of the
-errors' long-run mean. Without it, a wobble counts as evidence for whichever belief bends with it. This
-door is simulated as an exact hinge, so it has `ModelError.none()`.
+errors' long-run mean. Without it, a wobble counts as evidence for whichever belief bends with it. A
+fit only feels the part of the model error that varies within the stretch $T$ it spans: two errors
+$t$ apart differ by the variance $2 \sigma_m^2 (1 - e^{-t/\theta})$ for the decay time $\theta$, and
+the mean of $1 - e^{-t/\theta}$ over the pairs of times within $T$ scales $\sigma_m^2$, while $\tau_m$
+counts at most $T$. The model error belongs to the motion, the hand, the object and the sensor, not to
+a belief, so every hypothesis of a set takes the same one. This door is simulated as an exact hinge, so
+it has `ModelError.none()`.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]

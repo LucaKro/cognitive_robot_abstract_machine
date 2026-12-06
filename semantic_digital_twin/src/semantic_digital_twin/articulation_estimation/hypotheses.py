@@ -250,6 +250,7 @@ class ScrewMotionHypothesis:
             noise=self.noise,
             noise_correlation_time=prior_weight,
             stride=self.used_stride,
+            spanned_observation_count=len(observations.parent_T_child_stack),
         )
         refinement = ScrewMotionRefinement(
             observations=used,

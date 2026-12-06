@@ -36,9 +36,9 @@ from experiments.articulation_estimation.evaluation import (
     HandlePoint,
     PredictionErrors,
     HandleSpread,
-    ScrewModelError,
     SpreadCoverage,
     StillStretch,
+    UnexplainedPredictionErrors,
 )
 from experiments.articulation_estimation.beliefs import (
     BeliefCondition,
@@ -54,6 +54,8 @@ from semantic_digital_twin.articulation_estimation.observations import (
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     EstimatedErrorCorrelation,
+    KnownErrorCorrelation,
+    ModelError,
 )
 
 
@@ -741,6 +743,10 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
         parent_T_child_stack=stack,
         handle=HandlePoint(point=np.array([0.0, 0.3, 0.0])),
         tracker_noise=noise,
+        tracker_correlation=KnownErrorCorrelation(
+            correlation_seconds=0.0, observation_rate=100.0
+        ),
+        model_error=ModelError.none(),
     )
 
     assert 0.5 < coverage.inner_share < 0.85
@@ -764,18 +770,125 @@ def test_a_mixture_of_spreads_has_their_weighed_mean_and_spread_between_them():
     assert_allclose(mixture.covariances[0], own[0] + np.diag([0.01**2, 0.0, 0.0]))
 
 
-def test_model_error_is_its_floor_at_the_last_fitted_pose_and_grows_with_travel():
+def test_a_model_error_spreads_a_prediction_the_more_the_longer_after_the_start():
     """
-    The model error's variance is its floor squared plus the squared share of the
-    distance the handle travelled past the last fitted pose, the same in every
-    direction.
+    A prediction at the start has no model error, since it is the recorded pose; ten
+    observations later the errors at the start and there, correlated by a half from one
+    observation to the next, differ by twice their variance less the part they share.
     """
-    model_error = ScrewModelError(floor_standard_deviation=0.001, travel_share=0.1)
+    joint = prismatic_joint()
+    stack = joint.parent_T_child_stack
+    model_error = ModelError(
+        standard_deviations=ObservationNoise(
+            position_standard_deviation=0.002, orientation_standard_deviation=0.0
+        ),
+        error_correlation=KnownErrorCorrelation(
+            correlation_seconds=0.03, observation_rate=100.0
+        ),
+    )
 
-    covariances = model_error.covariances(travel_distances=np.array([0.0, 0.2]))
+    spread = HandleSpread.from_screw_axis(
+        screw_axis_entries=joint.screw_axis_entries,
+        screw_axis_covariance=np.zeros((6, 6)),
+        parent_T_child_stack=stack,
+        start=0,
+        handle=HandlePoint(point=np.array([0.0, 0.3, 0.0])),
+        tracker_noise=ObservationNoise(
+            position_standard_deviation=0.0, orientation_standard_deviation=0.0
+        ),
+        tracker_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        model_error=model_error,
+    )
 
-    assert_allclose(covariances[0], 0.001**2 * np.eye(3))
-    assert_allclose(covariances[1], (0.001**2 + 0.02**2) * np.eye(3))
+    assert_allclose(spread.covariances[0], np.zeros((3, 3)), atol=1e-20)
+    assert_allclose(
+        spread.covariances[1],
+        2.0 * (1.0 - 0.5**HandleSpread.sampling_step) * 0.002**2 * np.eye(3),
+        atol=1e-20,
+    )
+
+
+def unexplained_errors_of(
+    *, model_error: ModelError, object_name: str = "cabinet"
+) -> UnexplainedPredictionErrors:
+    """
+    :return: The unexplained variances ``model_error`` makes, without any noise, every
+        five hundredths of a second over five seconds.
+    """
+    lags = np.arange(0.0, 5.0, 0.005)
+    shares = 2.0 * (
+        1.0
+        - model_error.error_correlation.correlations(
+            lags=lags * model_error.error_correlation.observation_rate
+        )
+    )
+    return UnexplainedPredictionErrors(
+        object_name=object_name,
+        kind=JointKind.REVOLUTE,
+        lag_seconds=lags,
+        position_variances=shares
+        * model_error.standard_deviations.position_standard_deviation**2,
+        orientation_variances=shares
+        * model_error.standard_deviations.orientation_standard_deviation**2,
+    )
+
+
+def assert_same_model_error(*, measured: ModelError, expected: ModelError) -> None:
+    """
+    Asserts that ``measured`` has the numbers of ``expected``, to the percent that
+    averaging a curve over ranges of lags moves them.
+    """
+    assert measured.error_correlation.correlation_seconds == pytest.approx(
+        expected.error_correlation.correlation_seconds, rel=1e-2
+    )
+    assert measured.standard_deviations.position_standard_deviation == pytest.approx(
+        expected.standard_deviations.position_standard_deviation, rel=1e-2
+    )
+    assert measured.standard_deviations.orientation_standard_deviation == (
+        pytest.approx(
+            expected.standard_deviations.orientation_standard_deviation, rel=1e-2
+        )
+    )
+
+
+def test_the_measured_model_error_is_the_one_that_made_the_unexplained_errors():
+    """
+    Unexplained variances made by a model error without noise give back that model
+    error.
+    """
+    measured = UnexplainedPredictionErrors.measured_model_error(
+        samples=[unexplained_errors_of(model_error=RBODataset.model_error)],
+        observation_rate=RBODataset.model_error.error_correlation.observation_rate,
+    )
+
+    assert_same_model_error(measured=measured, expected=RBODataset.model_error)
+
+
+def test_one_object_far_off_does_not_set_the_model_error():
+    """
+    Of three objects, two alike and one straying ten times as far, the measured model
+    error is the two alike's.
+    """
+    far_off = replace(
+        RBODataset.model_error,
+        standard_deviations=ObservationNoise(
+            position_standard_deviation=0.04, orientation_standard_deviation=0.1
+        ),
+    )
+
+    measured = UnexplainedPredictionErrors.measured_model_error(
+        samples=[
+            unexplained_errors_of(model_error=model_error, object_name=name)
+            for model_error, name in (
+                (RBODataset.model_error, "book"),
+                (RBODataset.model_error, "laptop"),
+                (far_off, "globe"),
+            )
+        ],
+        observation_rate=RBODataset.model_error.error_correlation.observation_rate,
+    )
+
+    assert_same_model_error(measured=measured, expected=RBODataset.model_error)
 
 
 # %% Beliefs from another recording

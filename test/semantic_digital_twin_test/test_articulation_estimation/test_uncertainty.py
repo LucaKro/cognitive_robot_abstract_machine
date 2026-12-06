@@ -388,7 +388,8 @@ def test_an_estimated_correlation_is_estimated_from_the_thinned_errors_alike():
 # %% The model error
 def test_a_model_error_adds_its_variance_as_often_as_it_outlasts_the_noise():
     """
-    An error correlated five times as long as the noise adds five times its variance.
+    An error correlated five times as long as the noise adds five times the share of its
+    variance that varies within the fit's span.
     """
     noise = ObservationNoise(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
@@ -402,14 +403,17 @@ def test_a_model_error_adds_its_variance_as_often_as_it_outlasts_the_noise():
         ),
     )
     noise_correlation = KnownErrorCorrelation.motion_capture_at_100_hz()
+    span_observation_count = 501
     ratio = (
-        model_error.error_correlation.correlation_observations
+        model_error.spanned_variance_share(span_seconds=5.0)
+        * model_error.error_correlation.correlation_observations
         / noise_correlation.correlation_observations
     )
     added = model_error.noise_added_to(
         noise=noise,
         noise_correlation_time=noise_correlation.correlation_observations,
         stride=1,
+        spanned_observation_count=span_observation_count,
     )
     assert added.position_standard_deviation == pytest.approx(
         np.sqrt(0.001**2 + ratio * 0.002**2)
@@ -417,6 +421,77 @@ def test_a_model_error_adds_its_variance_as_often_as_it_outlasts_the_noise():
     assert added.orientation_standard_deviation == pytest.approx(
         np.sqrt(0.005**2 + ratio * 0.01**2)
     )
+
+
+def test_errors_decorrelate_by_their_lag_one_correlation_per_observation():
+    """
+    Errors three observations long are correlated by a half from one observation to the
+    next, by a quarter two apart; errors no longer than one are not correlated at all.
+    """
+    three = KnownErrorCorrelation(correlation_seconds=0.03, observation_rate=100.0)
+    none = KnownErrorCorrelation(correlation_seconds=0.0, observation_rate=100.0)
+    lags = np.array([0.0, 1.0, 2.0])
+
+    assert_allclose(three.correlations(lags=lags), [1.0, 0.5, 0.25])
+    assert_allclose(none.correlations(lags=lags), [1.0, 0.0, 0.0])
+
+
+def test_errors_decay_by_their_lag_one_correlation():
+    """
+    Errors correlated by a half from one observation to the next fall by a factor e
+    within 1 / log 2 observations.
+    """
+    three = KnownErrorCorrelation(correlation_seconds=0.03, observation_rate=100.0)
+
+    assert three.decay_seconds == pytest.approx(1.0 / (100.0 * np.log(2.0)))
+    assert KnownErrorCorrelation.motion_capture_at_100_hz().thinned(
+        stride=100
+    ).decay_seconds == pytest.approx(0.0)
+
+
+def model_error_decaying_in_one_second() -> ModelError:
+    """
+    :return: A model error whose correlation falls by a factor :math:`e` in a second.
+    """
+    return ModelError(
+        standard_deviations=ObservationNoise(
+            position_standard_deviation=0.002, orientation_standard_deviation=0.01
+        ),
+        error_correlation=KnownErrorCorrelation(
+            correlation_seconds=1.0 / np.tanh(0.5 / 100.0) / 100.0,
+            observation_rate=100.0,
+        ),
+    )
+
+
+def test_a_fit_far_shorter_than_the_model_error_feels_little_of_it():
+    """
+    Within a span a hundredth of the decay time, the share of the variance that varies
+    is a third of a hundredth, as for a random walk.
+    """
+    model_error = model_error_decaying_in_one_second()
+
+    assert model_error.error_correlation.decay_seconds == pytest.approx(1.0)
+    assert model_error.spanned_variance_share(span_seconds=0.01) == pytest.approx(
+        0.01 / 3.0, rel=1e-2
+    )
+
+
+def test_a_fit_far_longer_than_the_model_error_feels_nearly_all_of_it():
+    """
+    Within a span a hundred decay times long, all but two hundredths of the variance
+    varies.
+    """
+    assert model_error_decaying_in_one_second().spanned_variance_share(
+        span_seconds=100.0
+    ) == pytest.approx(0.98, rel=1e-3)
+
+
+def test_white_errors_vary_fully_within_any_span():
+    """
+    Errors correlated no longer than one observation vary fully within any span.
+    """
+    assert ModelError.none().spanned_variance_share(span_seconds=0.01) == 1.0
 
 
 def test_no_model_error_leaves_the_noise():
@@ -428,7 +503,10 @@ def test_no_model_error_leaves_the_noise():
     )
     assert (
         ModelError.none().noise_added_to(
-            noise=noise, noise_correlation_time=6.7, stride=3
+            noise=noise,
+            noise_correlation_time=6.7,
+            stride=3,
+            spanned_observation_count=300,
         )
         == noise
     )
