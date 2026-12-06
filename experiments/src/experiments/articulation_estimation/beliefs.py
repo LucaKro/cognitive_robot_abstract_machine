@@ -171,6 +171,19 @@ class PartBoundingBox:
         """
         return [JointBelief.slide(direction=axis) for axis in self.axes]
 
+    @property
+    def alternative_priors(self) -> list[ArticulationPrior]:
+        """
+        A belief in each of :attr:`edge_hinges` and :attr:`axis_slides`, with the
+        :meth:`BeliefSpreads.bounding_box` spreads of its kind.
+        """
+        hinge_spreads = BeliefSpreads.bounding_box(kind=JointKind.REVOLUTE)
+        slide_spreads = BeliefSpreads.bounding_box(kind=JointKind.PRISMATIC)
+        return [
+            *(hinge_spreads.prior(screw_axis=hinge) for hinge in self.edge_hinges),
+            *(slide_spreads.prior(screw_axis=slide) for slide in self.axis_slides),
+        ]
+
 
 # %% beliefs
 

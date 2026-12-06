@@ -363,3 +363,22 @@ def test_sliding_direction_covariance_propagates_by_its_derivative():
         child_point=reference_point,
     )
     assert_allclose(estimate.covariance_matrix, jacobian @ jacobian.T, atol=1e-8)
+
+
+def test_a_known_correlation_of_every_third_observation_is_a_third_as_long():
+    """
+    The motion capture's correlation of 0.2 s spans 20 observations at 100 Hz, and
+    6.7 of every third.
+    """
+    correlation = KnownErrorCorrelation.motion_capture_at_100_hz()
+    assert correlation.thinned(stride=3).correlation_time(
+        errors=np.zeros((1, 6))
+    ) == pytest.approx(correlation.correlation_time(errors=np.zeros((1, 6))) / 3)
+
+
+def test_an_estimated_correlation_is_estimated_from_the_thinned_errors_alike():
+    """
+    An estimated correlation reads the correlation from whichever errors it is given.
+    """
+    correlation = EstimatedErrorCorrelation()
+    assert correlation.thinned(stride=3) is correlation

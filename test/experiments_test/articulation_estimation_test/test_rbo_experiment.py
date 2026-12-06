@@ -41,6 +41,7 @@ from experiments.articulation_estimation.evaluation import (
 )
 from experiments.articulation_estimation.beliefs import (
     BeliefCondition,
+    BeliefSpreads,
     JointBelief,
     PartBoundingBox,
 )
@@ -528,10 +529,16 @@ def test_experiment_recovers_a_joint_recorded_three_times(
             for belief_fit in partial_fit.belief_fits:
                 if belief_fit.condition == BeliefCondition.OTHER_RECORDING:
                     assert belief_fit.prediction_errors.median_meters < 0.01
-        assert len(result.hypothesis_sets) == 3 * 4
+        assert [
+            (hypothesis_set.favored_condition, hypothesis_set.off_angle)
+            for hypothesis_set in result.hypothesis_sets
+        ] == [
+            (belief_fit.condition, belief_fit.off_angle)
+            for belief_fit in result.partial_fits[0].belief_fits
+        ]
         for hypothesis_set in result.hypothesis_sets:
             assert len(hypothesis_set.shares) == 3
-            if hypothesis_set.favored_condition == BeliefCondition.RIGHT:
+            if hypothesis_set.favored_condition == BeliefCondition.OTHER_RECORDING:
                 assert hypothesis_set.shares[-1].is_of_the_right_kind
 
 
@@ -789,6 +796,26 @@ def test_a_box_gives_a_hinge_on_each_edge_and_a_slide_along_each_axis():
         entries = np.asarray(hinge.to_np(), dtype=float).ravel()[:6]
         point = np.cross(entries[:3], entries[3:])
         assert_allclose(np.abs(point[np.abs(entries[:3]) < 0.5]), 0.5, atol=1e-9)
+
+
+def test_a_box_offers_its_edge_hinges_and_axis_slides_with_the_box_spreads():
+    """
+    The alternatives a box offers are its twelve edge hinges with the hinges' box
+    spreads, then its three axis slides with the slides'.
+    """
+    box = unit_cube_box()
+
+    alternatives = box.alternative_priors
+
+    assert [prior.is_revolute for prior in alternatives] == [True] * 12 + [False] * 3
+    for prior, kind in (
+        (alternatives[0], JointKind.REVOLUTE),
+        (alternatives[-1], JointKind.PRISMATIC),
+    ):
+        assert (
+            prior.direction_standard_deviation
+            == BeliefSpreads.bounding_box(kind=kind).direction_standard_deviation
+        )
 
 
 @pytest.mark.parametrize(

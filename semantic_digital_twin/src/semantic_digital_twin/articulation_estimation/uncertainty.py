@@ -10,7 +10,7 @@ from __future__ import annotations
 
 # %% Imports
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
@@ -72,6 +72,12 @@ class ErrorCorrelation(ABC):
         :return: The correlation time, at least one, in observations.
         """
 
+    @abstractmethod
+    def thinned(self, *, stride: int) -> ErrorCorrelation:
+        """
+        :return: The correlation of the errors of every ``stride``-th observation.
+        """
+
 
 @dataclass(kw_only=True)
 class EstimatedErrorCorrelation(ErrorCorrelation):
@@ -84,6 +90,9 @@ class EstimatedErrorCorrelation(ErrorCorrelation):
 
     def correlation_time(self, *, errors: npt.NDArray[np.float64]) -> float:
         return screw_motion_least_squares.correlation_time(errors)
+
+    def thinned(self, *, stride: int) -> Self:
+        return self
 
 
 @dataclass(kw_only=True)
@@ -106,6 +115,9 @@ class KnownErrorCorrelation(ErrorCorrelation):
 
     def correlation_time(self, *, errors: npt.NDArray[np.float64]) -> float:
         return max(self.correlation_seconds * self.observation_rate, 1.0)
+
+    def thinned(self, *, stride: int) -> Self:
+        return replace(self, observation_rate=self.observation_rate / stride)
 
     @classmethod
     def motion_capture_at_100_hz(cls) -> Self:

@@ -675,7 +675,7 @@ def prior_cost(
 
 
 @njit(cache=True)
-def add_prior_equations(
+def linearize_prior(
     screw_axis: npt.NDArray[np.float64],
     is_revolute: bool,
     direction: npt.NDArray[np.float64],
@@ -684,20 +684,16 @@ def add_prior_equations(
     tangent_basis: npt.NDArray[np.float64],
     standard_deviations: npt.NDArray[np.float64],
     child_point: npt.NDArray[np.float64],
-    robust_scale: float,
-    weight: float,
-    shared_hessian: npt.NDArray[np.float64],
-    shared_gradient: npt.NDArray[np.float64],
+    residuals: npt.NDArray[np.float64],
+    jacobian: npt.NDArray[np.float64],
 ) -> None:
     """
-    Adds ``weight`` times the Gauss-Newton terms of :func:`prior_cost` to the screw axis
-    block of the shared equations, with the residuals' derivatives taken by central
-    differences and the Cauchy loss's iteratively reweighted curvature.
+    Writes the :func:`prior_residuals` into ``residuals``, shape (5,), and their
+    derivatives by the screw axis entries, taken by central differences, into
+    ``jacobian``, shape (5, 6).
     """
-    residuals = np.empty(5)
     forward = np.empty(5)
     backward = np.empty(5)
-    jacobian = np.empty((5, 6))
     moved = screw_axis.copy()
     prior_residuals(
         screw_axis,
@@ -739,6 +735,42 @@ def add_prior_equations(
         moved[entry] = screw_axis[entry]
         for index in range(5):
             jacobian[index, entry] = (forward[index] - backward[index]) / (2 * step)
+
+
+@njit(cache=True)
+def add_prior_equations(
+    screw_axis: npt.NDArray[np.float64],
+    is_revolute: bool,
+    direction: npt.NDArray[np.float64],
+    point: npt.NDArray[np.float64],
+    pitch: float,
+    tangent_basis: npt.NDArray[np.float64],
+    standard_deviations: npt.NDArray[np.float64],
+    child_point: npt.NDArray[np.float64],
+    robust_scale: float,
+    weight: float,
+    shared_hessian: npt.NDArray[np.float64],
+    shared_gradient: npt.NDArray[np.float64],
+) -> None:
+    """
+    Adds ``weight`` times the Gauss-Newton terms of :func:`prior_cost` to the screw axis
+    block of the shared equations, with the :func:`linearize_prior` derivatives and the
+    Cauchy loss's iteratively reweighted curvature.
+    """
+    residuals = np.empty(5)
+    jacobian = np.empty((5, 6))
+    linearize_prior(
+        screw_axis,
+        is_revolute,
+        direction,
+        point,
+        pitch,
+        tangent_basis,
+        standard_deviations,
+        child_point,
+        residuals,
+        jacobian,
+    )
     for index in range(5):
         reweighting = 1 / (1 + (residuals[index] / robust_scale) ** 2)
         for row in range(6):

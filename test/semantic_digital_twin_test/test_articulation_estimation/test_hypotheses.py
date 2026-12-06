@@ -24,15 +24,12 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
-from semantic_digital_twin.articulation_estimation.priors import (
-    ArticulationPrior,
-    PriorWeight,
-)
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.refinement import (
     ScrewMotionRefinement,
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
-    EstimatedErrorCorrelation,
+    KnownErrorCorrelation,
 )
 from .test_articulation_estimation import ObservedScrewMotion, screw_motions
 from .test_priors import slide_along, true_belief
@@ -49,12 +46,37 @@ def tracker_noise() -> ObservationNoise:
     )
 
 
-def belief_weight() -> PriorWeight:
+def hypothesis_of(
+    *, prior: ArticulationPrior, noise: ObservationNoise
+) -> ScrewMotionHypothesis:
     """
-    :return: A belief's weight: the errors' correlation time times 10.
+    :return: A hypothesis of ``prior`` at even odds before any observation, with the
+        motion capture's correlation.
     """
-    return PriorWeight(
-        error_correlation=EstimatedErrorCorrelation(), covariance_factor=10.0
+    return ScrewMotionHypothesis(
+        prior=prior,
+        prior_probability=0.5,
+        noise=noise,
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+    )
+
+
+def competing(
+    *,
+    favored: ArticulationPrior,
+    alternative: ArticulationPrior,
+    noise: ObservationNoise,
+) -> ScrewMotionHypotheses:
+    """
+    :return: ``favored`` against ``alternative``, at even odds, with the motion
+        capture's correlation.
+    """
+    return ScrewMotionHypotheses.from_favored_belief(
+        favored=favored,
+        favored_probability=0.5,
+        alternatives=[alternative],
+        noise=noise,
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
     )
 
 
@@ -82,6 +104,8 @@ def hinge_through(
         ),
         direction_standard_deviation=np.radians(direction_degrees),
         line_standard_deviation=line,
+        pitch_standard_deviation=0.001,
+        rotation_rate_standard_deviation=0.02,
     )
 
 
@@ -114,12 +138,11 @@ def test_fit_before_an_update_raises(tracker_noise: ObservationNoise):
     """
     A hypothesis that has seen no observations has no fit.
     """
-    hypothesis = ScrewMotionHypothesis(
+    hypothesis = hypothesis_of(
         prior=true_belief(
             motion=screw_motions()["revolute"], direction_degrees=5.0, line=0.05
         ),
         noise=tracker_noise,
-        prior_weight=belief_weight(),
     )
     with pytest.raises(UnfittedHypothesisError):
         _ = hypothesis.fit
@@ -131,10 +154,9 @@ def test_an_update_ends_at_a_minimum(tracker_noise: ObservationNoise):
     """
     motion = long_motion(name="revolute")
     observations = motion.observe(noise=tracker_noise, seed=1)
-    hypothesis = ScrewMotionHypothesis(
+    hypothesis = hypothesis_of(
         prior=true_belief(motion=motion, direction_degrees=10.0, line=0.1),
         noise=tracker_noise,
-        prior_weight=belief_weight(),
     )
     hypothesis.update(observations=observations)
     refinement = ScrewMotionRefinement(
@@ -142,11 +164,9 @@ def test_an_update_ends_at_a_minimum(tracker_noise: ObservationNoise):
         noise=tracker_noise,
         loss=hypothesis.loss,
         prior=hypothesis.prior,
-        prior_weight=hypothesis.prior_weight.weight(
-            standardized_errors=hypothesis.parameters.standardized_errors(
-                observations=hypothesis.used_observations, noise=tracker_noise
-            )
-        ),
+        prior_weight=hypothesis.error_correlation.thinned(
+            stride=hypothesis.used_stride
+        ).correlation_time(errors=np.zeros((1, 6))),
     )
     refined_further = refinement.refine(
         parameters=hypothesis.parameters,
@@ -163,10 +183,11 @@ def test_the_observation_budget_doubles_the_stride(tracker_noise: ObservationNoi
     """
     motion = long_motion(name="prismatic")
     observations = motion.observe(noise=tracker_noise, seed=2)
-    hypothesis = ScrewMotionHypothesis(
-        prior=true_belief(motion=motion, direction_degrees=10.0, line=0.1),
-        noise=tracker_noise,
-        prior_weight=belief_weight(),
+    hypothesis = replace(
+        hypothesis_of(
+            prior=true_belief(motion=motion, direction_degrees=10.0, line=0.1),
+            noise=tracker_noise,
+        ),
         observation_stride=1,
         observation_budget=20,
     )
@@ -193,10 +214,9 @@ def test_fit_of_a_hypothesis_predicts_the_used_observations(
     """
     motion = long_motion(name="revolute")
     observations = motion.observe(noise=tracker_noise, seed=3)
-    hypothesis = ScrewMotionHypothesis(
+    hypothesis = hypothesis_of(
         prior=true_belief(motion=motion, direction_degrees=10.0, line=0.1),
         noise=tracker_noise,
-        prior_weight=belief_weight(),
     )
     hypothesis.update(observations=observations)
     assert np.median(np.abs(hypothesis.fit.standardized_errors)) < 2.0
@@ -225,9 +245,7 @@ def test_a_turning_child_overrules_a_belief_that_it_slides(
         direction_degrees=5.0,
     )
     hinge = true_belief(motion=motion, direction_degrees=10.0, line=0.1)
-    hypotheses = ScrewMotionHypotheses.from_priors(
-        priors=[sliding, hinge], noise=tracker_noise, prior_weight=belief_weight()
-    )
+    hypotheses = competing(favored=sliding, alternative=hinge, noise=tracker_noise)
     updated_with_growing_observations(hypotheses=hypotheses, observations=observations)
     assert hypotheses.most_likely.prior is hinge
 
@@ -252,9 +270,7 @@ def test_a_sliding_child_overrules_a_belief_that_it_turns(
         line=0.05,
     )
     sliding = true_belief(motion=motion, direction_degrees=10.0, line=0.1)
-    hypotheses = ScrewMotionHypotheses.from_priors(
-        priors=[hinge, sliding], noise=tracker_noise, prior_weight=belief_weight()
-    )
+    hypotheses = competing(favored=hinge, alternative=sliding, noise=tracker_noise)
     updated_with_growing_observations(hypotheses=hypotheses, observations=observations)
     assert hypotheses.most_likely.prior is sliding
 
@@ -276,8 +292,67 @@ def test_the_believed_pitch_tells_a_screw_lid_from_a_hinge_on_its_line(
         direction_degrees=10.0,
         line=0.1,
     )
-    hypotheses = ScrewMotionHypotheses.from_priors(
-        priors=[hinge, thread], noise=tracker_noise, prior_weight=belief_weight()
-    )
+    hypotheses = competing(favored=hinge, alternative=thread, noise=tracker_noise)
     updated_with_growing_observations(hypotheses=hypotheses, observations=observations)
     assert hypotheses.most_likely.prior is thread
+
+
+def test_the_favored_belief_and_its_alternatives_share_the_prior_probability(
+    tracker_noise: ObservationNoise,
+):
+    """
+    The favored belief has its probability before any observation, and the alternatives
+    share the rest equally.
+    """
+    motion = screw_motions()["revolute"]
+    beliefs = [
+        true_belief(motion=motion, direction_degrees=degrees, line=0.05)
+        for degrees in (5.0, 10.0, 20.0)
+    ]
+    hypotheses = ScrewMotionHypotheses.from_favored_belief(
+        favored=beliefs[0],
+        favored_probability=0.6,
+        alternatives=beliefs[1:],
+        noise=tracker_noise,
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+    )
+    assert [hypothesis.prior_probability for hypothesis in hypotheses.hypotheses] == (
+        pytest.approx([0.6, 0.2, 0.2])
+    )
+
+
+def test_probabilities_are_the_prior_times_the_evidence_normalized(
+    tracker_noise: ObservationNoise,
+):
+    """
+    Of two hypotheses at even odds, one whose evidence is three times the other's is
+    three times as probable.
+    """
+    motion = screw_motions()["revolute"]
+    hypotheses = competing(
+        favored=true_belief(motion=motion, direction_degrees=5.0, line=0.05),
+        alternative=true_belief(motion=motion, direction_degrees=10.0, line=0.1),
+        noise=tracker_noise,
+    )
+    hypotheses.hypotheses[0].log_evidence = np.log(1.0)
+    hypotheses.hypotheses[1].log_evidence = np.log(3.0)
+    assert_allclose(hypotheses.probabilities, [0.25, 0.75])
+    assert hypotheses.most_likely is hypotheses.hypotheses[1]
+
+
+def test_a_belief_as_right_but_more_confident_has_more_evidence(
+    tracker_noise: ObservationNoise,
+):
+    """
+    A belief in the true axis that is more confident explains the observations as well
+    with fewer axes it allows, so the observations are more probable under it.
+    """
+    motion = long_motion(name="revolute")
+    observations = motion.observe(noise=tracker_noise, seed=7)
+    hypotheses = competing(
+        favored=true_belief(motion=motion, direction_degrees=20.0, line=0.2),
+        alternative=true_belief(motion=motion, direction_degrees=2.0, line=0.01),
+        noise=tracker_noise,
+    )
+    hypotheses.update(observations=observations)
+    assert hypotheses.most_likely is hypotheses.hypotheses[1]
