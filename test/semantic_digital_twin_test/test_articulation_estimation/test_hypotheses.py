@@ -30,6 +30,7 @@ from semantic_digital_twin.articulation_estimation.refinement import (
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     KnownErrorCorrelation,
+    ModelError,
 )
 from .test_articulation_estimation import ObservedScrewMotion, screw_motions
 from .test_priors import slide_along, true_belief
@@ -57,6 +58,7 @@ def hypothesis_of(
         prior=prior,
         prior_probability=0.5,
         noise=noise,
+        model_error=ModelError.none(),
         error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
     )
 
@@ -76,6 +78,7 @@ def competing(
         favored_probability=0.5,
         alternatives=[alternative],
         noise=noise,
+        model_error=ModelError.none(),
         error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
     )
 
@@ -314,6 +317,7 @@ def test_the_favored_belief_and_its_alternatives_share_the_prior_probability(
         favored_probability=0.6,
         alternatives=beliefs[1:],
         noise=tracker_noise,
+        model_error=ModelError.none(),
         error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
     )
     assert [hypothesis.prior_probability for hypothesis in hypotheses.hypotheses] == (
@@ -356,3 +360,63 @@ def test_a_belief_as_right_but_more_confident_has_more_evidence(
     )
     hypotheses.update(observations=observations)
     assert hypotheses.most_likely is hypotheses.hypotheses[1]
+
+
+# %% The model error and the posterior
+def test_a_model_error_makes_the_odds_less_extreme(tracker_noise: ObservationNoise):
+    """
+    Where the joint may stray from a screw for long stretches, its errors tell less
+    about the axis, so the odds between a slide and a hinge move less far.
+    """
+    motion = long_motion(name="revolute")
+    observations = motion.observe(noise=tracker_noise, seed=4)
+    sliding = slide_along(
+        direction=initial_motion_direction(observations=observations),
+        direction_degrees=5.0,
+    )
+    hinge = true_belief(motion=motion, direction_degrees=10.0, line=0.1)
+    log_odds = []
+    for model_error in (
+        ModelError.none(),
+        ModelError(
+            standard_deviations=tracker_noise,
+            error_correlation=KnownErrorCorrelation(
+                correlation_seconds=1.0, observation_rate=100.0
+            ),
+        ),
+    ):
+        hypotheses = ScrewMotionHypotheses.from_favored_belief(
+            favored=sliding,
+            favored_probability=0.5,
+            alternatives=[hinge],
+            noise=tracker_noise,
+            model_error=model_error,
+            error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        )
+        hypotheses.update(observations=observations)
+        log_odds.append(
+            hypotheses.hypotheses[1].log_evidence
+            - hypotheses.hypotheses[0].log_evidence
+        )
+    assert 0.0 < log_odds[1] < log_odds[0]
+
+
+def test_more_observations_make_the_axis_surer(tracker_noise: ObservationNoise):
+    """
+    The covariance of a hypothesis's screw axis shrinks as more of the motion is seen.
+    """
+    motion = long_motion(name="revolute")
+    observations = motion.observe(noise=tracker_noise, seed=8)
+    hypothesis = hypothesis_of(
+        prior=true_belief(motion=motion, direction_degrees=10.0, line=0.1),
+        noise=tracker_noise,
+    )
+    traces = []
+    for count in (30, 120):
+        hypothesis.update(
+            observations=PoseObservations(
+                parent_T_child_stack=observations.parent_T_child_stack[:count]
+            )
+        )
+        traces.append(np.trace(hypothesis.screw_axis_covariance_matrix))
+    assert traces[1] < traces[0]

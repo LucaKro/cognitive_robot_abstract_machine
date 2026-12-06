@@ -31,7 +31,74 @@ from semantic_digital_twin.articulation_estimation.refinement import (
     ScrewMotionRefinement,
     SoftL1Loss,
 )
-from semantic_digital_twin.articulation_estimation.uncertainty import ErrorCorrelation
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    ErrorCorrelation,
+    ModelError,
+)
+
+
+# %% The posterior near a fit
+@dataclass(kw_only=True)
+class PosteriorCurvature:
+    """
+    How sharply a belief and the observations pin down the shared numbers that change a
+    prediction, at the fit that explains the observations best given the belief.
+    """
+
+    observable_directions: npt.NDArray[np.float64]
+    """
+    An orthonormal basis of the changes of the twelve shared numbers that change a
+    prediction, shape (12, k).
+    """
+
+    hessian: npt.NDArray[np.float64]
+    """
+    The curvature of the :attr:`cost` along :attr:`observable_directions`, shape (k, k).
+    """
+
+    cost: float
+    """
+    The observations' loss tempered by the belief's weight, plus the belief's cost.
+    """
+
+    prior_log_normalization: float
+    """
+    The log of the belief's normalization, see
+    :attr:`LinearizedPriorResiduals.log_normalization`.
+    """
+
+    @property
+    def is_positive(self) -> bool:
+        """
+        Whether the curvature is positive in every direction, so that the posterior is
+        approximately normal.
+        """
+        return bool(np.linalg.slogdet(self.hessian)[0] > 0)
+
+    @property
+    def log_evidence(self) -> float:
+        r"""
+        The Laplace approximation of the log evidence with the positions profiled out,
+        :math:`-C - \frac{1}{2} \log\det H + \frac{1}{2} \log\det(J_p^T J_p)` for the
+        :attr:`cost` :math:`C`, up to a constant all hypotheses share.
+        """
+        return (
+            -self.cost
+            - 0.5 * np.linalg.slogdet(self.hessian)[1]
+            + self.prior_log_normalization
+        )
+
+    @property
+    def covariance_matrix(self) -> npt.NDArray[np.float64]:
+        """
+        The covariance of the twist of the pose at position zero and of the screw axis
+        entries, shape (12, 12), zero in the directions that change no prediction.
+        """
+        return (
+            self.observable_directions
+            @ np.linalg.inv(self.hessian)
+            @ self.observable_directions.T
+        )
 
 
 # %% One hypothesis
@@ -51,7 +118,13 @@ class ScrewMotionHypothesis:
 
     noise: ObservationNoise
     """
-    The noise the observations carry.
+    The noise the sensor adds to each observation.
+    """
+
+    model_error: ModelError
+    """
+    How far the joint strays from any screw motion, which the fit weighs the errors by
+    together with :attr:`noise`.
     """
 
     prior_probability: float
@@ -96,7 +169,18 @@ class ScrewMotionHypothesis:
     log_evidence: float = field(default=-np.inf, init=False)
     """
     The log of how probable the belief made the used observations at the last
-    :meth:`update`, up to a constant all hypotheses share; see :meth:`laplace_log_evidence`.
+    :meth:`update`, up to a constant all hypotheses share, see
+    :attr:`PosteriorCurvature.log_evidence`; minus infinity where that curvature is not
+    positive.
+    """
+
+    screw_axis_covariance_matrix: npt.NDArray[np.float64] | None = field(
+        default=None, init=False
+    )
+    """
+    The covariance of the screw axis entries given the belief and the used observations
+    at the last :meth:`update`, shape (6, 6); none before the first and where the
+    curvature of :meth:`posterior_curvature` is not positive.
     """
 
     used_stride: int = field(default=0, init=False)
@@ -108,6 +192,13 @@ class ScrewMotionHypothesis:
     used_observations: PoseObservations | None = field(default=None, init=False)
     """
     The observations the last :meth:`update` fitted, none before the first.
+    """
+
+    used_noise: ObservationNoise | None = field(default=None, init=False)
+    """
+    The noise the last :meth:`update` weighed the errors by: :attr:`noise` with
+    :attr:`model_error` added, see :meth:`ModelError.noise_added_to`; none before the
+    first.
     """
 
     def __post_init__(self) -> None:
@@ -155,9 +246,14 @@ class ScrewMotionHypothesis:
                 observations=observations_for_weight, noise=self.noise
             )
         )
+        self.used_noise = self.model_error.noise_added_to(
+            noise=self.noise,
+            noise_correlation_time=prior_weight,
+            stride=self.used_stride,
+        )
         refinement = ScrewMotionRefinement(
             observations=used,
-            noise=self.noise,
+            noise=self.used_noise,
             loss=self.loss,
             prior=self.prior,
             prior_weight=prior_weight,
@@ -166,18 +262,18 @@ class ScrewMotionHypothesis:
             parameters=start, iteration_count=refinement.maximum_iteration_count
         )
         self.used_observations = used
-        self.log_evidence = self.laplace_log_evidence(prior_weight=prior_weight)
+        curvature = self.posterior_curvature(prior_weight=prior_weight)
+        self.log_evidence = -np.inf
+        self.screw_axis_covariance_matrix = None
+        if not curvature.is_positive:
+            return
+        self.log_evidence = curvature.log_evidence
+        self.screw_axis_covariance_matrix = curvature.covariance_matrix[6:, 6:]
 
-    def laplace_log_evidence(self, *, prior_weight: float) -> float:
-        r"""
-        The Laplace approximation of the log evidence with the positions profiled out,
-
-        the observations' loss :math:`L_d` tempered by the ``prior_weight`` :math:`w`:
-        :math:`-(L_d / w + L_p) - \frac{1}{2} \log\det(H_d / w + H_p) +
-        \frac{1}{2} \log\det(J_p^T J_p)`, over the shared numbers that change a prediction.
-
-        :return: The log evidence, or minus infinity where the curvature is not positive
-            and the approximation does not hold.
+    def posterior_curvature(self, *, prior_weight: float) -> PosteriorCurvature:
+        """
+        :return: The curvature of the observations' loss tempered by ``prior_weight``
+            plus the belief's cost, at the fit of the last :meth:`update`.
         """
         fit = self.fit
         covariance = fit.shared_parameter_covariance(
@@ -194,17 +290,13 @@ class ScrewMotionHypothesis:
         observable = np.linalg.svd(np.eye(12) - unobservable @ unobservable.T)[0][
             :, : covariance.observable_parameter_count
         ]
-        sign, log_determinant = np.linalg.slogdet(observable.T @ hessian @ observable)
-        if sign <= 0:
-            return -np.inf
-        return (
-            -(
-                float(np.sum(self.loss.costs(errors=linearized_errors.errors)))
-                / prior_weight
-                + prior.cost
-            )
-            - 0.5 * log_determinant
-            + prior.log_normalization
+        return PosteriorCurvature(
+            observable_directions=observable,
+            hessian=observable.T @ hessian @ observable,
+            cost=float(np.sum(self.loss.costs(errors=linearized_errors.errors)))
+            / prior_weight
+            + prior.cost,
+            prior_log_normalization=prior.log_normalization,
         )
 
     @property
@@ -218,7 +310,7 @@ class ScrewMotionHypothesis:
             raise UnfittedHypothesisError(prior=self.prior)
         return ScrewMotionFit.from_parameters(
             observations=self.used_observations,
-            noise=self.noise,
+            noise=self.used_noise,
             parameters=self.parameters,
         )
 
@@ -252,6 +344,7 @@ class ScrewMotionHypotheses:
         favored_probability: float,
         alternatives: list[ArticulationPrior],
         noise: ObservationNoise,
+        model_error: ModelError,
         error_correlation: ErrorCorrelation,
     ) -> Self:
         """
@@ -259,7 +352,9 @@ class ScrewMotionHypotheses:
         :param favored_probability: Its probability before any observation; the
             alternatives share the rest equally.
         :param alternatives: The beliefs it competes with.
-        :param noise: The noise the observations carry.
+        :param noise: The noise the sensor adds to each observation.
+        :param model_error: How far the joint strays from any screw motion, the same
+            for every hypothesis.
         :param error_correlation: How the errors of consecutive observations are
             correlated, the same for every hypothesis so that their evidence compares.
         :return: One hypothesis per belief, the favored first, with the default stride
@@ -271,6 +366,7 @@ class ScrewMotionHypotheses:
                     prior=prior,
                     prior_probability=probability,
                     noise=noise,
+                    model_error=model_error,
                     error_correlation=error_correlation,
                 )
                 for prior, probability in [

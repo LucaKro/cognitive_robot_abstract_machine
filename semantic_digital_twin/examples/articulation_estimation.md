@@ -55,6 +55,7 @@ from semantic_digital_twin.articulation_estimation.priors import ArticulationPri
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     EstimatedErrorCorrelation,
     KnownErrorCorrelation,
+    ModelError,
 )
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world import World
@@ -532,6 +533,7 @@ door_hypotheses = ScrewMotionHypotheses(
             prior=prior,
             prior_probability=probability,
             noise=tracker_noise,
+            model_error=ModelError.none(),
             error_correlation=EstimatedErrorCorrelation(),
             observation_stride=1,
         )
@@ -555,6 +557,13 @@ by default, since a tracker at 100 Hz repeats nearly the same error in consecuti
 100 of them, doubling the stride beyond, so that an update takes about the same time however long the
 motion goes on; a `KnownErrorCorrelation` in seconds is converted to that stride. This door is observed
 only 15 times, so every observation is used.
+
+A real joint strays from any screw motion, as a drawer wobbles in the hand that pulls it. Such a
+`ModelError` adds its spread $\sigma_m$ to the sensor's noise $\sigma_n$ for as many times as it stays
+correlated longer: each hypothesis weighs the errors by $\sigma^2 = \sigma_n^2 + \sigma_m^2 \tau_m / \tau_n$
+for the correlation times $\tau_m$ of the model error and $\tau_n$ of the noise, the variance of the
+errors' long-run mean. Without it, a wobble counts as evidence for whichever belief bends with it. This
+door is simulated as an exact hinge, so it has `ModelError.none()`.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]

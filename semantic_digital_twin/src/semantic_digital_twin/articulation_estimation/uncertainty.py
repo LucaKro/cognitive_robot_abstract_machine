@@ -20,6 +20,7 @@ from semantic_digital_twin.articulation_estimation.exceptions import (
     TooFewObservationsForUncertaintyError,
 )
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
+from semantic_digital_twin.articulation_estimation.observations import ObservationNoise
 from semantic_digital_twin.articulation_estimation.refinement import (
     LinearizedPoseErrors,
     SoftL1Loss,
@@ -114,6 +115,13 @@ class KnownErrorCorrelation(ErrorCorrelation):
     """
 
     def correlation_time(self, *, errors: npt.NDArray[np.float64]) -> float:
+        return self.correlation_observations
+
+    @property
+    def correlation_observations(self) -> float:
+        """
+        The correlation time, at least one, in observations.
+        """
         return max(self.correlation_seconds * self.observation_rate, 1.0)
 
     def thinned(self, *, stride: int) -> Self:
@@ -128,6 +136,72 @@ class KnownErrorCorrelation(ErrorCorrelation):
             for orientations.
         """
         return cls(correlation_seconds=0.2, observation_rate=100.0)
+
+
+# %% How far a real joint strays from a screw motion
+@dataclass(kw_only=True)
+class ModelError:
+    """
+    How far a real joint strays from any screw motion, such as a drawer wobbling in a
+    hand: errors that add to the sensor's noise and stay correlated far longer, so that
+    a fit learns much less from them than from as many independent errors.
+    """
+
+    standard_deviations: ObservationNoise
+    """
+    The spread of the errors at each observation.
+    """
+
+    error_correlation: KnownErrorCorrelation
+    """
+    How long the errors stay correlated.
+    """
+
+    def noise_added_to(
+        self, *, noise: ObservationNoise, noise_correlation_time: float, stride: int
+    ) -> ObservationNoise:
+        r"""
+        :param noise: The sensor's noise.
+        :param noise_correlation_time: How long it stays correlated, in observations at
+            ``stride``, by which a fit tempers its loss.
+        :return: The noise :math:`\sigma` with :math:`\sigma^2 \tau = \sigma_n^2 \tau +
+            \sigma_m^2 \tau_m` for this error's correlation time :math:`\tau_m` at
+            ``stride``: the variance of the errors' long-run mean, tempered the same way.
+        """
+        ratio = (
+            self.error_correlation.thinned(stride=stride).correlation_observations
+            / noise_correlation_time
+        )
+        return ObservationNoise(
+            position_standard_deviation=float(
+                np.hypot(
+                    noise.position_standard_deviation,
+                    np.sqrt(ratio)
+                    * self.standard_deviations.position_standard_deviation,
+                )
+            ),
+            orientation_standard_deviation=float(
+                np.hypot(
+                    noise.orientation_standard_deviation,
+                    np.sqrt(ratio)
+                    * self.standard_deviations.orientation_standard_deviation,
+                )
+            ),
+        )
+
+    @classmethod
+    def none(cls) -> Self:
+        """
+        :return: No error: a joint that moves exactly along a screw axis.
+        """
+        return cls(
+            standard_deviations=ObservationNoise(
+                position_standard_deviation=0.0, orientation_standard_deviation=0.0
+            ),
+            error_correlation=KnownErrorCorrelation(
+                correlation_seconds=0.0, observation_rate=1.0
+            ),
+        )
 
 
 # %% The covariance of the shared numbers

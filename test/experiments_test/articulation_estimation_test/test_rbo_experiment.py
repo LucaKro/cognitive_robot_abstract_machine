@@ -35,6 +35,7 @@ from experiments.articulation_estimation.evaluation import (
     FullFit,
     HandlePoint,
     PredictionErrors,
+    HandleSpread,
     ScrewModelError,
     SpreadCoverage,
     StillStretch,
@@ -529,17 +530,26 @@ def test_experiment_recovers_a_joint_recorded_three_times(
             for belief_fit in partial_fit.belief_fits:
                 if belief_fit.condition == BeliefCondition.OTHER_RECORDING:
                     assert belief_fit.prediction_errors.median_meters < 0.01
+        competing_beliefs = result.competing_beliefs
         assert [
             (hypothesis_set.favored_condition, hypothesis_set.off_angle)
-            for hypothesis_set in result.hypothesis_sets
+            for hypothesis_set in competing_beliefs.hypothesis_sets
         ] == [
             (belief_fit.condition, belief_fit.off_angle)
             for belief_fit in result.partial_fits[0].belief_fits
         ]
-        for hypothesis_set in result.hypothesis_sets:
+        for hypothesis_set in competing_beliefs.hypothesis_sets:
             assert len(hypothesis_set.shares) == 3
             if hypothesis_set.favored_condition == BeliefCondition.OTHER_RECORDING:
                 assert hypothesis_set.shares[-1].is_of_the_right_kind
+        assert [
+            alternatives.excursion_fraction
+            for alternatives in competing_beliefs.alternative_outcomes
+        ] == [partial_fit.excursion_fraction for partial_fit in result.partial_fits]
+        for alternatives in competing_beliefs.alternative_outcomes:
+            assert [outcome.is_revolute for outcome in alternatives.outcomes] == [
+                prior.is_revolute for prior in unit_cube_box().alternative_priors
+            ]
 
 
 # %% Handles and predictions
@@ -735,6 +745,23 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
 
     assert 0.5 < coverage.inner_share < 0.85
     assert coverage.outer_share > 0.85
+
+
+def test_a_mixture_of_spreads_has_their_weighed_mean_and_spread_between_them():
+    """
+    Two equally probable predictions a centimeter either side of a point predict that
+    point, with their own spread plus a centimeter's along the line between them.
+    """
+    own = 1e-6 * np.eye(3)[None]
+    spreads = [
+        HandleSpread(points=np.array([[sign * 0.01, 0.0, 0.0]]), covariances=own)
+        for sign in (-1.0, 1.0)
+    ]
+
+    mixture = HandleSpread.mixture(spreads=spreads, probabilities=np.array([0.5, 0.5]))
+
+    assert_allclose(mixture.points, [[0.0, 0.0, 0.0]], atol=1e-15)
+    assert_allclose(mixture.covariances[0], own[0] + np.diag([0.01**2, 0.0, 0.0]))
 
 
 def test_model_error_is_its_floor_at_the_last_fitted_pose_and_grows_with_travel():
