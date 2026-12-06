@@ -266,7 +266,11 @@ a tenth and 88–90 % at half of the excursion, as each hypothesis counts the wo
 right belief costs 0.80 cm instead of 0.65 cm for hinges and 1.09 cm instead of 0.82 cm for slides. The
 model error has a price for hinges favored as slides or off: the set gives that belief up more slowly,
 picks a hinge in 58 % of the hinges favored as slides at a tenth of the excursion instead of 98 %, and
-predicts their handle 3.52 cm off instead of 1.62 cm.
+its most probable hypothesis predicts their handle 3.52 cm off instead of 1.62 cm. The set gives the
+right kind a median probability of 0.76 there, a mean of 0.63, but is too sure of its picks: of those
+it gives 0.7 to 0.9, 44 % are right, and of those it gives at least 0.9, 76 %. The hypotheses' errors
+weighed by their probabilities are a median 3.68 cm, a bound on the error of their weighed mean, and the
+spread of the mixture holds 69 % of these handles in its 68 % region and 80 % in its 95 % region.
 
 How well the probabilities are calibrated, as the Brier score of the probability of the joint's true
 kind, at 10 %, 25 % and 50 % of the excursion over all sets (lower is better, zero is a certain right
@@ -280,12 +284,22 @@ hypotheses' handle spreads weighed by their probabilities, each with its kind's
 | tracker's noise alone | 0.112 / 0.075 / 0.042 | 0.61 / 0.71, 0.73 / 0.83, 0.82 / 0.90 | 0.71 / 0.74, 0.82 / 0.84, 0.89 / 0.91 |
 
 Of the sets at least 90 % sure of the kind they pick, the pick is right for 91 %, 98 % and 99 % of the
-slides (461 of 505 at a tenth of the excursion) and 97 %, 99 % and 100 % of the hinges.
+slides (461 of 505 at a tenth of the excursion) and 97 %, 99 % and 100 % of the hinges. These shares
+hold for this experiment's mix of favored beliefs, four of five of the right kind. By the favored
+belief, which does not depend on the mix:
+
+| Favored belief | Revolute | Prismatic |
+| --- | --- | --- |
+| from another recording | 100 / 100 / 100 % (221 at 10 %) | 93 / 99 / 99 % (117) |
+| off, all three offsets | 100 / 100 / 100 % (608) | 94 / 98 / 99 % (339) |
+| wrong kind | 76 / 96 / 99 % (135) | 71 / 96 / 99 % (49) |
 
 ```{warning}
-The set is still too sure at the start: at a tenth of the excursion it picks the wrong kind for 9 % of
-the slides and 3 % of the hinges it is at least 90 % sure of, and the 95 % region holds 86 % of the
-hinges' handles.
+The set is still too sure at the start. At a tenth of the excursion it picks the wrong kind for 9 % of
+the slides and 3 % of the hinges it is at least 90 % sure of, for a quarter of both when the favored
+belief is of the wrong kind. Its spread is too narrow there too: the 95 % region holds 86 % of the
+hinges' handles and 92 % of the slides', and the 68 % region 87 % of the slides', more than it should,
+while their 95 % region holds too few: the slides' errors have heavy tails.
 ```
 
 A second measurement of the model error disagrees for position. Each motion fitted with a gap of
@@ -295,8 +309,9 @@ than one joint. On simulated motions this measurement reads a true 2.5 mm as 2.4
 1.6 mm, so it does not match an error that leaves the recorded residuals. It reads a known orientation
 error too low and is not used for orientation. A smooth deviation from a screw over the joint's travel,
 which a fit of the whole motion absorbs, would explain the difference: in the gaps, the position error
-at the same lag under 1.2 s grows with the handle's travel, and a cubic in the joint value explains a median 14 % of the residual variance
-of the recorded whole-motion fits against 9 % in the simulated ones. Weighing the errors by the gap's
+at the same lag under 1.2 s grows with the handle's travel, and a cubic in the joint value explains a
+median 14 % of the residual variance of the recorded whole-motion fits against 9 % in the simulated
+ones. Weighing the errors by the gap's
 larger error makes the choice of kind worse: a Brier score of 0.122 / 0.061 / 0.022, and right for 56 %
 of the slides the set is at least 90 % sure of at a tenth of the excursion.
 
@@ -308,7 +323,13 @@ the 14 objects and 0.3 for the other two, which moves that distance by at most 0
 Giving the favored belief's kind as much of the odds as the favored beliefs of the other objects are of
 the right kind, 80 % in this experiment, where four of the five favored beliefs of each motion are, leaves
 the sets at least 90 % sure right as often over both kinds, 95 % at a tenth of the excursion, and is not
-used.
+used, as that share is set by the experiment's mix and says nothing of a real belief's.
+
+The odds the set does use depend on the alternatives as well: as the favored belief's even odds are
+shared with twelve hinges and three slides, a favored hinge's kind starts at 90 % and a favored slide's
+at 60 %. That split is set by how many alternatives of each kind the part's box offers, not measured,
+the same objection as against the odds above; it is kept, and the probabilities early in a motion carry
+it.
 
 An update of a set of 16 took a median of 38 ms, 67 ms at the 90th percentile, 101 ms at the 99th and at
 most 210 ms, with three motions running at once; 1.1 % of the updates took longer than the 100 ms
