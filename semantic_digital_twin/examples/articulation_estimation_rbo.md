@@ -174,17 +174,17 @@ share of motions more than 5 cm off, at 10 %, 25 % and 50 % of the excursion:
 | Belief | 10 % | 25 % | 50 % |
 | --- | --- | --- | --- |
 | Revolute, none | 1.93 cm [9.0 cm] 25 % | 0.93 cm [4.5 cm] 9 % | 0.57 cm [1.8 cm] 6 % |
-| from another recording | 0.67 cm [4.9 cm] 10 % | 0.62 cm [2.2 cm] 4 % | 0.46 cm [1.4 cm] 1 % |
-| off, 5° and 2 cm | 1.37 cm [5.2 cm] 11 % | 0.84 cm [2.5 cm] 4 % | 0.52 cm [1.4 cm] 1 % |
-| off, 10° and 5 cm | 2.46 cm [7.8 cm] 22 % | 1.14 cm [3.8 cm] 6 % | 0.63 cm [1.5 cm] 2 % |
-| off, 20° and 10 cm | 3.97 cm [11.5 cm] 39 % | 1.34 cm [5.0 cm] 10 % | 0.64 cm [1.6 cm] 2 % |
-| wrong kind | 6.79 cm [22.2 cm] 62 % | 1.66 cm [9.8 cm] 23 % | 0.69 cm [2.5 cm] 5 % |
+| from another recording | 0.65 cm [4.9 cm] 10 % | 0.61 cm [2.2 cm] 4 % | 0.44 cm [1.4 cm] 1 % |
+| off, 5° and 2 cm | 1.36 cm [5.2 cm] 11 % | 0.84 cm [2.7 cm] 4 % | 0.52 cm [1.3 cm] 1 % |
+| off, 10° and 5 cm | 2.40 cm [7.7 cm] 22 % | 1.14 cm [3.8 cm] 5 % | 0.63 cm [1.5 cm] 2 % |
+| off, 20° and 10 cm | 3.94 cm [11.1 cm] 39 % | 1.33 cm [4.9 cm] 10 % | 0.63 cm [1.6 cm] 2 % |
+| wrong kind | 6.82 cm [22.2 cm] 62 % | 1.66 cm [9.8 cm] 23 % | 0.69 cm [2.5 cm] 5 % |
 | Prismatic, none | 2.62 cm [12.4 cm] 30 % | 1.88 cm [9.0 cm] 21 % | 0.94 cm [7.0 cm] 15 % |
-| from another recording | 0.83 cm [3.8 cm] 6 % | 0.66 cm [2.3 cm] 6 % | 0.46 cm [2.2 cm] 6 % |
-| off, 5° | 0.95 cm [3.8 cm] 6 % | 0.71 cm [2.1 cm] 6 % | 0.47 cm [2.2 cm] 6 % |
-| off, 10° | 1.36 cm [4.1 cm] 6 % | 0.73 cm [2.1 cm] 6 % | 0.47 cm [2.5 cm] 6 % |
-| off, 20° | 1.77 cm [4.8 cm] 10 % | 0.89 cm [3.7 cm] 7 % | 0.48 cm [2.6 cm] 6 % |
-| wrong kind | 3.73 cm [13.2 cm] 38 % | 3.43 cm [10.4 cm] 32 % | 2.48 cm [7.2 cm] 18 % |
+| from another recording | 0.82 cm [4.0 cm] 7 % | 0.65 cm [3.5 cm] 7 % | 0.47 cm [2.4 cm] 6 % |
+| off, 5° | 0.97 cm [4.0 cm] 6 % | 0.68 cm [2.4 cm] 6 % | 0.47 cm [2.2 cm] 6 % |
+| off, 10° | 1.36 cm [4.1 cm] 7 % | 0.73 cm [2.1 cm] 6 % | 0.48 cm [2.6 cm] 6 % |
+| off, 20° | 1.85 cm [5.2 cm] 11 % | 0.88 cm [3.4 cm] 7 % | 0.48 cm [2.5 cm] 6 % |
+| wrong kind | 3.67 cm [13.2 cm] 39 % | 3.62 cm [10.4 cm] 35 % | 2.35 cm [6.8 cm] 17 % |
 
 A belief from another recording cuts the early error to a third for both kinds. One as confident but
 wrong costs a hinge more than having none at first, from 10° and 5 cm off, and helps a slide even
