@@ -230,14 +230,16 @@ keeps only the poses of each recording and the object models, about 470 MB for a
 
 ```bash
 python -m experiments.articulation_estimation.runner \
-    --directory <data directory> --output results.json --processes 6
+    --directory <data directory> --output results.json --processes 3
 ```
+
+It needs about 10 GB of memory with 3 processes and takes about 20 minutes with them.
 
 `--objects microwave cabinet` limits it to some objects. The results hold, for every joint motion,
 how well the fit of the whole motion predicts its handle, the noise estimated for it, the tracker's
 noise where the part stood still, and the fits of the observations up to
 10 %, 25 % and 50 % of its excursion with how often their spread holds the recorded handle, and with
-each faked belief, and the sets of competing beliefs.
+each belief, and the sets of competing beliefs.
 
 ## Other estimators measured
 
