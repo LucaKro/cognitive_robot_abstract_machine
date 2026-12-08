@@ -325,6 +325,30 @@ def test_the_favored_belief_and_its_alternatives_share_the_prior_probability(
     )
 
 
+def test_the_favored_belief_is_trusted_at_the_chosen_weight_by_default(
+    tracker_noise: ObservationNoise,
+):
+    """
+    Without a stated trust in the favored belief, it starts at the weight chosen on the
+    RBO-based sets, and the alternatives share the rest equally.
+    """
+    motion = screw_motions()["revolute"]
+    beliefs = [
+        true_belief(motion=motion, direction_degrees=degrees, line=0.05)
+        for degrees in (5.0, 10.0, 20.0)
+    ]
+    hypotheses = ScrewMotionHypotheses.from_favored_belief(
+        favored=beliefs[0],
+        alternatives=beliefs[1:],
+        noise=tracker_noise,
+        model_error=ModelError.none(),
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+    )
+    assert [hypothesis.prior_probability for hypothesis in hypotheses.hypotheses] == (
+        pytest.approx([0.35, 0.325, 0.325])
+    )
+
+
 def test_probabilities_are_the_prior_times_the_evidence_normalized(
     tracker_noise: ObservationNoise,
 ):
