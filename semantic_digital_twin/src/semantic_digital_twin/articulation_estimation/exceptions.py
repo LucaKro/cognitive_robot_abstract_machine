@@ -93,6 +93,76 @@ class InvalidStandardDeviationError(UsageError):
         )
 
 
+# %% Deflection of a grasp
+@dataclass(kw_only=True)
+class InvalidComplianceError(UsageError):
+    """
+    Raised when a grasp's compliance is not a spring a grasp can be: a translational
+    stiffness that is not positive, a negative rotational stiffness or play, other than
+    three rotational stiffnesses, or two free axes.
+    """
+
+    translational_stiffness: float
+    """
+    The translational stiffness given, in N/m.
+    """
+
+    rotational_stiffnesses: list[float]
+    """
+    The rotational stiffnesses given, in Nm/rad.
+    """
+
+    play: float
+    """
+    The play given, in meters.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"A grasp with translational stiffness {self.translational_stiffness}, "
+            f"rotational stiffnesses {self.rotational_stiffnesses} and play "
+            f"{self.play} is invalid."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "give a positive translational stiffness, three non-negative rotational "
+            "stiffnesses of which at most one or all three are zero, and a "
+            "non-negative play."
+        )
+
+
+@dataclass(kw_only=True)
+class MismatchedWrenchCountError(UsageError):
+    """
+    Raised when the wrenches estimated at a grasp do not come one per observed pose.
+    """
+
+    pose_count: int
+    """
+    The number of poses observed.
+    """
+
+    force_count: int
+    """
+    The number of forces given.
+    """
+
+    torque_count: int
+    """
+    The number of torques given.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.pose_count} pose(s) were observed with {self.force_count} force(s) "
+            f"and {self.torque_count} torque(s)."
+        )
+
+    def suggest_correction(self) -> str:
+        return "estimate one force and one torque at each observed pose."
+
+
 # %% Uncertainty
 @dataclass(kw_only=True)
 class TooFewObservationsForUncertaintyError(UsageError):

@@ -129,6 +129,14 @@ holds a handle in a grasp that turns freely about the handle's bar reports the g
 the handle's, about that axis; leaving it unobserved keeps the fit from reading the gripper's orientation
 as the door's. The positions and the other axes still pin down the motion.
 
+A robot without a wrist force-torque sensor can still observe the handle rather than its own command:
+`DeflectionCorrection` takes the gripper's poses from the kinematics and the wrench estimated at the
+grasp, for example from joint efforts, and takes out how far the grasp gives under that wrench. Its
+`HandleObservations` carry the noise, error correlation and model error a hypothesis weighs them by: the
+wrench's noise spreads each observation, while its bias and the grasp's play offset a whole run alike and
+are a model error of the run. The kinematic poses alone echo what the robot was commanded to do, so a
+door the robot pushes along a straight line looks like a slide in them.
+
 ```{code-cell} ipython3
 door_fit = ScrewMotionFit.fit(
     observations=PoseObservations(parent_T_child_stack=door_poses), noise=tracker_noise
