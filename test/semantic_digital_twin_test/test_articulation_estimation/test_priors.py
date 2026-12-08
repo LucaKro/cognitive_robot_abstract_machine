@@ -131,7 +131,7 @@ def test_a_belief_reads_its_kind_and_pitch_from_its_screw_axis(
     prior = true_belief(motion=motion, direction_degrees=5.0, line=0.05)
     assert prior.is_revolute is is_revolute
     assert prior.pitch == pytest.approx(
-        float(motion.screw_axis.translation_per_radian.to_np()) if is_revolute else 0.0
+        float(motion.screw_axis.translation_per_radian) if is_revolute else 0.0
     )
 
 

@@ -319,3 +319,35 @@ def test_refinement_goes_on_with_the_lowest_start(tracker_noise: ObservationNois
         for start in (far_off, best_guess)
     ]
     assert refinement.summed_loss(parameters=refined) <= min(alone) * (1 + 1e-6)
+
+
+def test_refined_steps_turn_by_less_than_half_a_revolution(
+    tracker_noise: ObservationNoise,
+):
+    """
+    Consecutive observed poses are less than half a revolution apart, so even from a
+    start far off the motion, no step between consecutive refined positions turns the
+    child by more than half a revolution.
+    """
+    observations = screw_motions()["revolute"].observe(noise=tracker_noise, seed=4)
+    best_guess = ScrewMotionParameters.initial_guesses(
+        observations=observations, noise=tracker_noise, count=1
+    )[0]
+    far_off = replace(
+        best_guess,
+        screw_axis_entries=np.array([0.0, 0.3, -1.0, 0.5, 0.2, 0.1]),
+    )
+    refinement = ScrewMotionRefinement(
+        observations=observations,
+        noise=tracker_noise,
+        loss=SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold),
+    )
+
+    refined = refinement.refine(
+        parameters=far_off,
+        iteration_count=refinement.screening_iteration_count
+        + refinement.maximum_iteration_count,
+    )
+
+    turns = np.diff(refined.positions) * np.linalg.norm(refined.screw_axis_entries[:3])
+    assert np.max(np.abs(turns)) <= np.pi
