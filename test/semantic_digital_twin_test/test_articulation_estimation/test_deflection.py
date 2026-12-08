@@ -19,7 +19,7 @@ from semantic_digital_twin.articulation_estimation.deflection import (
     DeflectionCorrection,
     EffortError,
     GraspCompliance,
-    GraspWrenches,
+    WrenchesOnHandle,
 )
 from semantic_digital_twin.articulation_estimation.exceptions import (
     InvalidComplianceError,
@@ -128,7 +128,7 @@ def drawer_handle_poses(*, count: int) -> npt.NDArray[np.float64]:
 def deflected_grippers(
     *,
     handle_poses: npt.NDArray[np.float64],
-    wrenches: GraspWrenches,
+    wrenches: WrenchesOnHandle,
     grasp: GraspCompliance,
 ) -> PoseObservations:
     """
@@ -147,14 +147,14 @@ def deflected_grippers(
     return PoseObservations(parent_T_child_stack=stack)
 
 
-def smooth_wrenches(*, count: int, seed: int) -> GraspWrenches:
+def smooth_wrenches(*, count: int, seed: int) -> WrenchesOnHandle:
     """
-    :return: Forces of up to about 20 N and torques about the stiff axes of up to about
-        1 Nm that change smoothly, in the parent frame.
+    :return: Wrenches on the handle that change smoothly: forces of up to about 20 N
+        and torques about the stiff axes of up to about 1 Nm, in the parent frame.
     """
     random_numbers = np.random.default_rng(seed)
     phases = np.linspace(0.0, np.pi, count)[:, np.newaxis]
-    return GraspWrenches(
+    return WrenchesOnHandle(
         forces=20.0 * np.sin(phases + random_numbers.uniform(0, np.pi, 3)),
         torques=np.sin(phases + random_numbers.uniform(0, np.pi, 3)) * [1.0, 1.0, 0.0],
     )
@@ -171,7 +171,7 @@ class StraightPush:
     The gripper's commanded poses.
     """
 
-    wrenches: GraspWrenches
+    wrenches: WrenchesOnHandle
     """
     The wrench the grasp's spring exerts on the handle at each pose.
     """
@@ -201,7 +201,7 @@ def gripper_pushed_along_the_door_tangent(
     forces = grasp.translational_stiffness * (gripper[:, :3, 3] - handle)
     return StraightPush(
         gripper_poses=PoseObservations(parent_T_child_stack=gripper),
-        wrenches=GraspWrenches(forces=forces, torques=np.zeros((count, 3))),
+        wrenches=WrenchesOnHandle(forces=forces, torques=np.zeros((count, 3))),
     )
 
 
@@ -252,7 +252,28 @@ def test_a_noise_free_linear_spring_is_taken_out_exactly(
         gripper_poses=deflected_grippers(
             handle_poses=handle, wrenches=wrenches, grasp=grasp
         ),
-        wrenches=wrenches,
+        wrenches_on_handle=wrenches,
+    )
+    assert_allclose(corrected.observations.parent_T_child_stack, handle, atol=1e-12)
+
+
+def test_the_wrench_on_the_gripper_corrects_with_the_opposite_sign():
+    """
+    A robot's effort estimate gives the wrench the handle exerts on the gripper; built
+    from it, the correction takes the deflection out as from the wrench on the handle.
+    """
+    grasp = compliance()
+    handle = door_handle_poses(count=40)
+    on_handle = smooth_wrenches(count=40, seed=8)
+    corrected = correction(
+        grasp=grasp, effort_error=exact_effort(), kinematic_noise=exact_kinematics()
+    ).handle_observations(
+        gripper_poses=deflected_grippers(
+            handle_poses=handle, wrenches=on_handle, grasp=grasp
+        ),
+        wrenches_on_handle=WrenchesOnHandle.from_wrenches_on_gripper(
+            forces=-on_handle.forces, torques=-on_handle.torques
+        ),
     )
     assert_allclose(corrected.observations.parent_T_child_stack, handle, atol=1e-12)
 
@@ -294,7 +315,7 @@ def test_the_handle_turns_where_the_commanded_gripper_slides():
         ).as_matrix()
     )
     gripper = PoseObservations(parent_T_child_stack=stack)
-    measured = GraspWrenches(
+    measured = WrenchesOnHandle(
         forces=wrenches.forces
         + random_numbers.normal(
             scale=effort_error.force_bias_standard_deviation, size=3
@@ -310,7 +331,9 @@ def test_the_handle_turns_where_the_commanded_gripper_slides():
         )
         * grasp.stiff_axes,
     )
-    corrected = source.handle_observations(gripper_poses=gripper, wrenches=measured)
+    corrected = source.handle_observations(
+        gripper_poses=gripper, wrenches_on_handle=measured
+    )
 
     kinematic_hinge_probability = hinge_against_slide_probability(
         observations=gripper,
@@ -359,7 +382,7 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
     for _ in range(200):
         played = gripper.parent_T_child_stack.copy()
         played[:, :3, 3] += random_numbers.uniform(-grasp.play, grasp.play, size=3)
-        measured = GraspWrenches(
+        measured = WrenchesOnHandle(
             forces=wrenches.forces
             + random_numbers.normal(
                 scale=effort_error.force_bias_standard_deviation, size=3
@@ -372,7 +395,7 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
         )
         corrected = source.handle_observations(
             gripper_poses=PoseObservations(parent_T_child_stack=played),
-            wrenches=measured,
+            wrenches_on_handle=measured,
         )
         errors = (
             corrected.observations.parent_T_child_stack[:, :3, 3]
@@ -451,7 +474,7 @@ def test_the_bias_offsets_the_mean_of_every_share_of_a_run_alike(share: float):
                 )
             ).as_matrix()
         )
-        measured = GraspWrenches(
+        measured = WrenchesOnHandle(
             forces=wrenches.forces
             + random_numbers.normal(
                 scale=effort_error.force_bias_standard_deviation, size=3
@@ -465,7 +488,7 @@ def test_the_bias_offsets_the_mean_of_every_share_of_a_run_alike(share: float):
         runs.append(
             source.handle_observations(
                 gripper_poses=PoseObservations(parent_T_child_stack=observed),
-                wrenches=measured,
+                wrenches_on_handle=measured,
             )
         )
     first = runs[0]
@@ -521,7 +544,9 @@ def test_a_deflection_inside_the_play_stays_uncorrected():
         grasp=grasp, effort_error=exact_effort(), kinematic_noise=exact_kinematics()
     ).handle_observations(
         gripper_poses=PoseObservations(parent_T_child_stack=gripper),
-        wrenches=GraspWrenches(forces=np.zeros((30, 3)), torques=np.zeros((30, 3))),
+        wrenches_on_handle=WrenchesOnHandle(
+            forces=np.zeros((30, 3)), torques=np.zeros((30, 3))
+        ),
     )
     assert_allclose(corrected.observations.parent_T_child_stack, gripper)
     assert np.all(
@@ -551,7 +576,7 @@ def test_a_wrong_stiffness_leaves_the_difference_of_the_deflections():
         gripper_poses=deflected_grippers(
             handle_poses=handle, wrenches=wrenches, grasp=true_grasp
         ),
-        wrenches=wrenches,
+        wrenches_on_handle=wrenches,
     )
     assert_allclose(
         corrected.observations.parent_T_child_stack[:, :3, 3] - handle[:, :3, 3],
@@ -630,7 +655,9 @@ def test_a_wrench_per_pose_is_required():
             gripper_poses=PoseObservations(
                 parent_T_child_stack=drawer_handle_poses(count=10)
             ),
-            wrenches=GraspWrenches(forces=np.zeros((9, 3)), torques=np.zeros((9, 3))),
+            wrenches_on_handle=WrenchesOnHandle(
+                forces=np.zeros((9, 3)), torques=np.zeros((9, 3))
+            ),
         )
 
 
@@ -671,7 +698,7 @@ def test_too_few_poses_to_average_the_wrenches_over_raise(missing_count: int):
             gripper_poses=PoseObservations(
                 parent_T_child_stack=drawer_handle_poses(count=count)
             ),
-            wrenches=GraspWrenches(
+            wrenches_on_handle=WrenchesOnHandle(
                 forces=np.zeros((count, 3)), torques=np.zeros((count, 3))
             ),
         )

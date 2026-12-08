@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 from scipy.spatial.transform import Rotation
+from typing_extensions import Self
 
 from semantic_digital_twin.articulation_estimation.exceptions import (
     InvalidComplianceError,
@@ -87,21 +88,38 @@ class GraspCompliance:
 
 
 @dataclass(kw_only=True)
-class GraspWrenches:
+class WrenchesOnHandle:
     """
     The wrench the gripper exerts on the handle, estimated at each observation, in the
-    parent frame.
+    parent frame: the force pulls the handle towards where the gripper holds it.
+
+    .. warning:: A robot's effort estimate gives the opposite, the external wrench the
+        handle exerts on the gripper; build from it with :meth:`from_wrenches_on_gripper`.
     """
 
     forces: npt.NDArray[np.float64]
     """
-    The forces in N, shape (n, 3).
+    The forces on the handle in N, shape (n, 3).
     """
 
     torques: npt.NDArray[np.float64]
     """
-    The torques in Nm, shape (n, 3).
+    The torques on the handle about the origin of the gripper's frame in Nm, shape (n,
+    3).
     """
+
+    @classmethod
+    def from_wrenches_on_gripper(
+        cls, *, forces: npt.NDArray[np.float64], torques: npt.NDArray[np.float64]
+    ) -> Self:
+        """
+        :param forces: The forces the handle exerts on the gripper in N, shape (n, 3),
+            in the parent frame.
+        :param torques: The torques the handle exerts on the gripper about the origin of
+            its frame in Nm, shape (n, 3), in the parent frame.
+        :return: The wrenches on the handle, equal and opposite.
+        """
+        return cls(forces=-np.asarray(forces), torques=-np.asarray(torques))
 
 
 @dataclass(kw_only=True)
@@ -214,12 +232,12 @@ class DeflectionCorrection:
     """
 
     def handle_observations(
-        self, *, gripper_poses: PoseObservations, wrenches: GraspWrenches
+        self, *, gripper_poses: PoseObservations, wrenches_on_handle: WrenchesOnHandle
     ) -> HandleObservations:
         """
         :param gripper_poses: The gripper's poses relative to the parent from the
             kinematics.
-        :param wrenches: The wrench estimated at each of those poses.
+        :param wrenches_on_handle: The wrench estimated at each of those poses.
         :return: The handle's poses but the first and last
             :attr:`EffortError.neighbor_count`, each corrected by the wrench averaged
             over the :attr:`EffortError.filter_length` estimates centered on it, and the
@@ -229,11 +247,15 @@ class DeflectionCorrection:
             :attr:`PoseObservations.required_observation_count` poses would be left.
         """
         stack = gripper_poses.parent_T_child_stack
-        if not len(wrenches.forces) == len(wrenches.torques) == len(stack):
+        if (
+            not len(wrenches_on_handle.forces)
+            == len(wrenches_on_handle.torques)
+            == len(stack)
+        ):
             raise MismatchedWrenchCountError(
                 pose_count=len(stack),
-                force_count=len(wrenches.forces),
-                torque_count=len(wrenches.torques),
+                force_count=len(wrenches_on_handle.forces),
+                torque_count=len(wrenches_on_handle.torques),
             )
         required_observation_count = (
             self.effort_error.filter_length
@@ -249,7 +271,7 @@ class DeflectionCorrection:
         window /= len(window)
         forces, torques = (
             np.apply_along_axis(np.convolve, 0, values, window, mode="valid")
-            for values in (wrenches.forces, wrenches.torques)
+            for values in (wrenches_on_handle.forces, wrenches_on_handle.torques)
         )
         neighbor_count = self.effort_error.neighbor_count
         corrected = stack[neighbor_count : len(stack) - neighbor_count].copy()

@@ -131,7 +131,10 @@ as the door's. The positions and the other axes still pin down the motion.
 
 A robot without a wrist force-torque sensor can still observe the handle rather than its own command:
 `DeflectionCorrection` takes the gripper's poses from the kinematics and the wrench estimated at the
-grasp, for example from joint efforts, and takes out how far the grasp gives under that wrench. Its
+grasp, for example from joint efforts, and takes out how far the grasp gives under that wrench. It takes
+`WrenchesOnHandle`, the wrench the gripper exerts on the handle with its torque about the gripper's
+origin; an effort estimate gives the opposite, the wrench on the gripper, which
+`WrenchesOnHandle.from_wrenches_on_gripper` turns around. Its
 `HandleObservations` carry the noise, error correlation and model error a hypothesis weighs them by: the
 wrench's noise spreads each observation, while its bias and the grasp's play offset a whole run alike and
 are a model error of the run. The kinematic poses alone echo what the robot was commanded to do, so a
