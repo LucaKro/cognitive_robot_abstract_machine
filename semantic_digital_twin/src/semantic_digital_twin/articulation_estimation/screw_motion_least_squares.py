@@ -344,12 +344,10 @@ def predict_errors(
     predicted: npt.NDArray[np.float64],
 ) -> None:
     """
-    Writes the predicted pose of each observation into ``predicted``, shape (n, 4, 4), the
-    rotation from its predicted to its observed orientation into
-    ``relative_rotations``, shape (n, 3, 3), and its position and then orientation
-    errors, divided by their standard deviations, into ``errors``, shape (n, 6). The
-    orientation errors are the rotation vector in the predicted pose's frame, or, while
-    one axis is unobserved, :func:`write_free_axis_orientation_errors`.
+    Writes each observation's predicted pose into ``predicted``, shape (n, 4, 4), the
+    rotation from it to the observed pose into ``relative_rotations``, shape (n, 3, 3),
+    and the position and rotation vector errors over their standard deviations into
+    ``errors``, shape (n, 6), or :func:`write_free_axis_orientation_errors`'s.
     """
     free_axis = free_orientation_axis(orientation_deviations)
     coordinates = np.empty(6)
@@ -411,11 +409,10 @@ def linearize(
     position_gradients: npt.NDArray[np.float64],
 ) -> None:
     """
-    Computes each observation's derivatives by the twelve shared numbers and by its
-    position (see :meth:`ScrewMotionParameters.linearized_errors`) from the errors and
-    relative rotations :func:`predict_errors` wrote, adds them to the
-    Gauss-Newton equations of the summed soft-L1 loss (see :class:`NormalEquations`) and,
-    if ``keep_jacobians``, writes them into shapes (n, 6, 12) and (n, 6).
+    Computes the derivatives of each observation's errors from :func:`predict_errors`,
+    see :meth:`ScrewMotionParameters.linearized_errors`, adds them to the Gauss-Newton
+    equations of the summed soft-L1 loss, see :class:`NormalEquations`, and, if
+    ``keep_jacobians``, writes them into shapes (n, 6, 12) and (n, 6).
     """
     shared_hessian[:] = 0.0
     shared_gradient[:] = 0.0
