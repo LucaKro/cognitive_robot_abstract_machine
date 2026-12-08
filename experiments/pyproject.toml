@@ -34,6 +34,9 @@ dependencies = [
 package-dir = {"" = "src"}
 include-package-data = true
 
+[tool.setuptools.package-data]
+experiments = ["joint_dynamics_estimation/*.xml"]
+
 [tool.setuptools.dynamic]
 version = {attr = "experiments._version.__version__"}
 
