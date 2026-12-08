@@ -147,6 +147,50 @@ orientations, from how much less the means over one second vary than the single 
 misses the part of the noise that fades slowly. Means over one second still miss a little of that part
 themselves.
 
+## With a belief
+
+A [belief about the joint](articulation_estimation.md#a-belief-about-the-joint) is made, as a twin
+could make it, without the motion it is tested on:
+- **from another recording**: the axis of the fit of another recording of the same joint, drawn at
+  random among those whose child passes within 2 cm and 3° of this motion's first pose. Only then do
+  both recordings have their marker sets in the same places: in microwave12 to microwave25 the door's
+  marker set was mounted turned against the earlier recordings of the same day. Its spreads are how
+  far two such recordings' axes lie apart, the median as the spread of a two-dimensional normal error:
+  1.5° and 2.6 mm for hinges, 2.15° for slides, 1 mm per radian of pitch; a slide may turn by
+  0.02 rad per meter, chosen from 0.02, 0.05, 0.15 and 0.5 with each object held out;
+- **off**: that axis turned by 5°, 10° or 20° and, for a hinge, moved by 2, 5 or 10 cm, held with the
+  same spreads: as confident as a belief from another recording, but wrong;
+- **wrong kind**: of the box around the part's mesh at the first pose, along its principal axes, the
+  edge hinge for a slide, or the axis slide for a hinge, that starts the handle point moving most nearly
+  as the other recording's axis does, with the same spreads.
+
+Each fit of the observations up to a share of the excursion is refined with each belief, counted as
+much as the motion capture's correlation time, 20 observations, with no further factor. These fits, and
+the fit without a belief they are compared with, assume one noise level for the whole dataset, 0.53 mm
+and 6.7 mrad. Of the motions, 257 revolute and 142 prismatic have another recording to take a belief
+from. The distance between the predicted and the recorded handle, median [90th percentile], and the
+share of motions more than 5 cm off, at 10 %, 25 % and 50 % of the excursion:
+
+| Belief | 10 % | 25 % | 50 % |
+| --- | --- | --- | --- |
+| Revolute, none | 1.93 cm [9.0 cm] 25 % | 0.93 cm [4.5 cm] 9 % | 0.57 cm [1.8 cm] 6 % |
+| from another recording | 0.65 cm [4.9 cm] 10 % | 0.61 cm [2.2 cm] 4 % | 0.44 cm [1.4 cm] 1 % |
+| off, 5° and 2 cm | 1.36 cm [5.2 cm] 11 % | 0.84 cm [2.7 cm] 4 % | 0.52 cm [1.3 cm] 1 % |
+| off, 10° and 5 cm | 2.40 cm [7.7 cm] 22 % | 1.14 cm [3.8 cm] 5 % | 0.63 cm [1.5 cm] 2 % |
+| off, 20° and 10 cm | 3.94 cm [11.1 cm] 39 % | 1.33 cm [4.9 cm] 10 % | 0.63 cm [1.6 cm] 2 % |
+| wrong kind | 6.82 cm [22.2 cm] 62 % | 1.66 cm [9.8 cm] 23 % | 0.69 cm [2.5 cm] 5 % |
+| Prismatic, none | 2.62 cm [12.4 cm] 30 % | 1.88 cm [9.0 cm] 21 % | 0.94 cm [7.0 cm] 15 % |
+| from another recording | 0.82 cm [4.0 cm] 7 % | 0.65 cm [3.5 cm] 7 % | 0.47 cm [2.4 cm] 6 % |
+| off, 5° | 0.97 cm [4.0 cm] 6 % | 0.68 cm [2.4 cm] 6 % | 0.47 cm [2.2 cm] 6 % |
+| off, 10° | 1.36 cm [4.1 cm] 7 % | 0.73 cm [2.1 cm] 6 % | 0.48 cm [2.6 cm] 6 % |
+| off, 20° | 1.85 cm [5.2 cm] 11 % | 0.88 cm [3.4 cm] 7 % | 0.48 cm [2.5 cm] 6 % |
+| wrong kind | 3.67 cm [13.2 cm] 39 % | 3.62 cm [10.4 cm] 35 % | 2.35 cm [6.8 cm] 17 % |
+
+A belief from another recording cuts the early error to a third for both kinds. One as confident but
+wrong costs a hinge more than having none at first, from 10° and 5 cm off, and helps a slide even
+20° off, whose belief holds only its direction. A belief of the wrong kind harms most, a slide for its
+whole motion: a single belief is only safe among alternatives the observations can choose from.
+
 ## Running it
 
 The experiment lives in the `experiments` package, in `experiments.articulation_estimation`. It
@@ -161,7 +205,8 @@ python -m experiments.articulation_estimation.runner \
 `--objects microwave cabinet` limits it to some objects. The results hold, for every joint motion,
 how well the fit of the whole motion predicts its handle, the noise estimated for it, the tracker's
 noise where the part stood still, and the fits of the observations up to
-10 %, 25 % and 50 % of its excursion with how often their spread holds the recorded handle.
+10 %, 25 % and 50 % of its excursion with how often their spread holds the recorded handle, and with
+each faked belief.
 
 ## Other estimators measured
 

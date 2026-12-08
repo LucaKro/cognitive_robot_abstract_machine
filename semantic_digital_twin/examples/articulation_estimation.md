@@ -38,7 +38,7 @@ import plotly.graph_objects as go
 from IPython.display import HTML
 from scipy.spatial.transform import Rotation
 
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix3Dimensional, Vector3Dimensional
+from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix3Dimensional, ScrewAxis, Vector3Dimensional
 from semantic_digital_twin.articulation_estimation.fits import (
     ScrewMotionFit,
     ScrewMotionParameters,
@@ -47,6 +47,7 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     EstimatedErrorCorrelation,
     KnownErrorCorrelation,
@@ -430,6 +431,68 @@ there, to the spread of each prediction instead of scaling the covariance.
 [Estimating connections from recorded motions](articulation_estimation_rbo.md) measures how well the
 fit predicts the motion of real parts recorded by motion capture, and compares it with other
 estimators.
+
+## A belief about the joint
+
+A semantic digital twin usually believes something about a part before it moves: that a door turns
+about the edge opposite its handle, or that a drawer slides along its front's normal. An
+`ArticulationPrior` states such a belief as a `ScrewAxis` in the parent frame, with how far its
+direction, its line and its pitch may be off, and, for a slide, how much the part may turn per meter
+of sliding. The twin may know the hinge in the door's own frame; the
+door's pose carries it into the cabinet's frame:
+
+```{code-cell} ipython3
+hinge_in_door_frame = ScrewAxis(
+    rotation_per_unit_position=Vector3Dimensional.Z(),
+    translation_per_unit_position=Vector3Dimensional(*np.cross([-0.4, -0.02, 0.0], [0.0, 0.0, 1.0])),
+)
+cabinet_T_door = HomogeneousTransformationMatrix3Dimensional(data=door_poses[0])
+door_belief = ArticulationPrior(
+    screw_axis=cabinet_T_door.dot(other=hinge_in_door_frame),
+    direction_standard_deviation=np.radians(5.0),
+    line_standard_deviation=0.05,
+    pitch_standard_deviation=0.001,
+    rotation_rate_standard_deviation=0.02,
+)
+```
+
+`refined_with_prior` combines a fit with the belief. After the first four observations, 15° of the
+door's opening, the fit alone is still unsure of the axis; the belief pulls it towards the hinge:
+
+```{code-cell} ipython3
+start_fit = ScrewMotionFit.fit(
+    observations=PoseObservations(parent_T_child_stack=door_poses[:4]), noise=tracker_noise
+)
+start_fit_with_belief = start_fit.refined_with_prior(
+    prior=door_belief, error_correlation=EstimatedErrorCorrelation()
+)
+
+
+def axis_errors(fit: ScrewMotionFit) -> tuple[float, float]:
+    rotation = fit.screw_axis.to_np()[:3]
+    angle = np.degrees(np.arccos(abs(rotation[2]) / np.linalg.norm(rotation)))
+    point = np.array(fit.screw_axis.axis_point_closest_to_origin[:3].to_list(), dtype=float)
+    return angle, 1000 * np.linalg.norm(point[:2] - [0.3, -0.4])
+
+
+for name, fit in [("alone", start_fit), ("with the belief", start_fit_with_belief)]:
+    angle, distance = axis_errors(fit)
+    print(f"{name}: axis {angle:.2f}° off, its line {distance:.1f} mm off")
+```
+
+The belief's cost grows only logarithmically beyond `robust_scale` standard deviations, so that
+enough observations overrule it. It counts as much as the observations' correlation time, as for the
+[covariance](#how-sure-the-fit-is): as much as that many observations, which carry about as much as one
+independent observation. A right belief helps much; one of the wrong kind harms as much, on
+[recorded motions](articulation_estimation_rbo.md#with-a-belief) more than having no belief. A single
+belief is therefore only safe among alternatives that the observations can choose from.
+
+```{code-cell} ipython3
+:tags: [remove-cell]
+assert np.allclose(door_belief.direction, [0, 0, 1], atol=0.02)
+assert axis_errors(start_fit_with_belief)[0] < axis_errors(start_fit)[0]
+assert axis_errors(start_fit_with_belief)[1] < axis_errors(start_fit)[1]
+```
 
 ## How the fit works
 
