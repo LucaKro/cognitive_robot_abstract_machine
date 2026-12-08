@@ -168,6 +168,42 @@ def test_a_belief_in_an_unnormalized_screw_axis_raises():
         )
 
 
+@pytest.mark.parametrize("name", ["revolute", "prismatic"])
+def test_the_linearized_residuals_cost_what_the_belief_costs(name: str):
+    """
+    Near an axis off the belief, the linearized residuals' cost is the belief's cost
+    there, and their curvature has the five directions a residual changes along.
+    """
+    motion = screw_motions()[name]
+    prior = true_belief(motion=motion, direction_degrees=5.0, line=0.05)
+    entries = prior.screw_axis_entries + np.array([0.01, -0.02, 0.0, 0.003, 0.0, 0.01])
+    child_point = motion.connection_T_child.to_np()[:3, 3]
+    linearized = prior.linearized_residuals(
+        screw_axis_entries=entries, child_point=child_point
+    )
+    assert linearized.cost == pytest.approx(
+        prior.cost(screw_axis_entries=entries, child_point=child_point)
+    )
+    assert np.linalg.matrix_rank(linearized.cost_hessian) == 5
+
+
+def test_a_belief_in_a_hinge_has_a_density_at_an_axis_that_hardly_turns():
+    """
+    A belief in a hinge has a finite density even at an axis that turns a millionth as
+    much as it slides, where its residuals change by many orders of magnitude.
+    """
+    motion = screw_motions()["revolute"]
+    prior = true_belief(motion=motion, direction_degrees=5.0, line=0.05)
+    entries = np.array([0.0, 0.0, 1e-6, 1.0, 0.0, 0.0])
+
+    linearized = prior.linearized_residuals(
+        screw_axis_entries=entries / np.linalg.norm(entries),
+        child_point=motion.connection_T_child.to_np()[:3, 3],
+    )
+
+    assert np.isfinite(linearized.log_normalization)
+
+
 # %% How much a belief counts
 def test_a_belief_counts_more_the_longer_the_errors_stay_correlated():
     """

@@ -169,3 +169,87 @@ class ArticulationPrior:
             child_point,
             self.robust_scale,
         )
+
+    def linearized_residuals(
+        self,
+        *,
+        screw_axis_entries: npt.NDArray[np.float64],
+        child_point: npt.NDArray[np.float64],
+    ) -> LinearizedPriorResiduals:
+        """
+        :param screw_axis_entries: A screw axis, its rotation then its translation.
+        :param child_point: The child's position the residuals are stated at.
+        :return: The axis's residuals against the belief and their derivatives.
+        """
+        residuals = np.empty(5)
+        jacobian = np.empty((5, 6))
+        screw_motion_least_squares.linearize_prior(
+            np.asarray(screw_axis_entries, dtype=np.float64),
+            self.is_revolute,
+            self.direction,
+            self.axis_point,
+            self.pitch,
+            self.tangent_basis,
+            self.standard_deviations,
+            np.asarray(child_point, dtype=np.float64),
+            residuals,
+            jacobian,
+        )
+        return LinearizedPriorResiduals(
+            residuals=residuals, jacobian=jacobian, robust_scale=self.robust_scale
+        )
+
+
+# %% The prior near an axis
+@dataclass(kw_only=True)
+class LinearizedPriorResiduals:
+    """
+    The residuals of a screw axis against an :class:`ArticulationPrior` and their
+    derivatives by its entries.
+    """
+
+    residuals: npt.NDArray[np.float64]
+    """
+    The five residuals, in standard deviations, shape (5,).
+    """
+
+    jacobian: npt.NDArray[np.float64]
+    """
+    Their derivatives by the rotation then the translation of the axis, shape (5, 6).
+    """
+
+    robust_scale: float
+    """
+    The prior's :attr:`ArticulationPrior.robust_scale`.
+    """
+
+    @property
+    def cost(self) -> float:
+        """
+        The prior's Cauchy cost of the residuals.
+        """
+        return float(
+            np.sum(
+                0.5
+                * self.robust_scale**2
+                * np.log1p((self.residuals / self.robust_scale) ** 2)
+            )
+        )
+
+    @property
+    def cost_hessian(self) -> npt.NDArray[np.float64]:
+        """
+        The Gauss-Newton curvature of :attr:`cost` by the axis entries, with the Cauchy
+        loss's iteratively reweighted curvature, shape (6, 6).
+        """
+        reweighting = 1 / (1 + (self.residuals / self.robust_scale) ** 2)
+        return self.jacobian.T @ (reweighting[:, None] * self.jacobian)
+
+    @property
+    def log_normalization(self) -> float:
+        """
+        Half the log determinant of :math:`J^T J` over the five changes of the axis
+        that change a residual: the log of the factor that turns the residuals' density
+        into the density of the axis.
+        """
+        return float(np.sum(np.log(np.linalg.svd(self.jacobian, compute_uv=False))))

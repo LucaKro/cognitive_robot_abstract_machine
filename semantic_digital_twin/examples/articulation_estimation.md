@@ -47,10 +47,15 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.hypotheses import (
+    ScrewMotionHypotheses,
+    ScrewMotionHypothesis,
+)
 from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     EstimatedErrorCorrelation,
     KnownErrorCorrelation,
+    ModelError,
 )
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world import World
@@ -485,13 +490,87 @@ enough observations overrule it. It counts as much as the observations' correlat
 [covariance](#how-sure-the-fit-is): as much as that many observations, which carry about as much as one
 independent observation. A right belief helps much; one of the wrong kind harms as much, on
 [recorded motions](articulation_estimation_rbo.md#with-a-belief) more than having no belief. A single
-belief is therefore only safe among alternatives that the observations can choose from.
+belief is therefore only safe among alternatives that the observations can choose from, as below.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
 assert np.allclose(door_belief.direction, [0, 0, 1], atol=0.02)
 assert axis_errors(start_fit_with_belief)[0] < axis_errors(start_fit)[0]
 assert axis_errors(start_fit_with_belief)[1] < axis_errors(start_fit)[1]
+```
+
+## Competing beliefs
+
+`ScrewMotionHypotheses` holds several beliefs, typically the one the twin favors among alternatives of
+both kinds. Each `ScrewMotionHypothesis` is refit whenever new observations arrive, starting from its
+previous fit, and then weighed by its evidence: how probable its belief made the observations. A belief
+that explains them only by bending its motion far from what it expects, or that allows many axes it does
+not need, has less. `probabilities` are each belief's probability before any observation times its
+evidence, normalized, and `most_likely` is the most probable. Here the twin wrongly believes that the
+door slides along the way its handle first moves, and keeps a hinge as the alternative:
+
+```{code-cell} ipython3
+first_step = door_poses[1, :3, 3] - door_poses[0, :3, 3]
+slide_belief = ArticulationPrior(
+    screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
+        axis=Vector3Dimensional(*(first_step / np.linalg.norm(first_step)))
+    ),
+    direction_standard_deviation=np.radians(5.0),
+    line_standard_deviation=0.05,
+    pitch_standard_deviation=0.001,
+    rotation_rate_standard_deviation=0.02,
+)
+vague_hinge = ArticulationPrior(
+    screw_axis=door_belief.screw_axis,
+    direction_standard_deviation=np.radians(10.0),
+    line_standard_deviation=0.1,
+    pitch_standard_deviation=0.001,
+    rotation_rate_standard_deviation=0.02,
+)
+door_hypotheses = ScrewMotionHypotheses(
+    hypotheses=[
+        ScrewMotionHypothesis(
+            prior=prior,
+            prior_probability=probability,
+            noise=tracker_noise,
+            model_error=ModelError.none(),
+            error_correlation=EstimatedErrorCorrelation(),
+            observation_stride=1,
+        )
+        for prior, probability in ((slide_belief, 0.8), (vague_hinge, 0.2))
+    ]
+)
+for count in range(2, len(door_poses) + 1):
+    door_hypotheses.update(
+        observations=PoseObservations(parent_T_child_stack=door_poses[:count])
+    )
+    if count in (2, 4, 8, len(door_poses)):
+        print(
+            f"{count} poses: the hinge has probability {door_hypotheses.probabilities[1]:.3f}"
+        )
+```
+
+The door's turn shows in its orientation from the second pose on, so the hinge wins at once, though the
+twin gave the slide four times its odds. All hypotheses take the same `ErrorCorrelation`, and each
+update weighs all of them by one correlation time, the shortest their own errors show: their evidence
+is only comparable under one weighting of the observations, and a belief that misfits leaves slowly
+varying errors, which would otherwise earn it a longer correlation time and a softer loss. Each fits every third observation
+by default, since a tracker at 100 Hz repeats nearly the same error in consecutive poses, and at most
+100 of them, doubling the stride beyond, so that an update takes about the same time however long the
+motion goes on; a `KnownErrorCorrelation` in seconds is converted to that stride. This door is observed
+only 15 times, so every observation is used.
+
+A real joint strays from any screw motion, as a drawer wobbles in the hand that pulls it. Such a
+`ModelError` adds its spread $\sigma_m$ to the sensor's noise $\sigma_n$ for as many times as it stays
+correlated longer: each hypothesis weighs the errors by $\sigma^2 = \sigma_n^2 + \sigma_m^2 \tau_m / \tau_n$
+for the correlation times $\tau_m$ of the model error and $\tau_n$ of the noise, the variance of the
+errors' long-run mean. Without it, a wobble counts as evidence for whichever belief bends with it. This
+door is simulated as an exact hinge, so it has `ModelError.none()`.
+
+```{code-cell} ipython3
+:tags: [remove-cell]
+assert door_hypotheses.most_likely.prior is vague_hinge
+assert np.isclose(door_hypotheses.probabilities.sum(), 1.0)
 ```
 
 ## How the fit works

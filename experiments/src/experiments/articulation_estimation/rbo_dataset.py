@@ -29,6 +29,10 @@ from typing_extensions import Self
 from krrood.patterns.classproperty import classproperty
 from krrood.patterns.path_enumeration import PathEnumeration
 
+from semantic_digital_twin.articulation_estimation.uncertainty import (
+    KnownErrorCorrelation,
+    ModelError,
+)
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
@@ -532,6 +536,24 @@ class RBODataset:
         """
         return ObservationNoise(
             position_standard_deviation=0.00053, orientation_standard_deviation=0.0067
+        )
+
+    @classproperty
+    def model_error(cls) -> ModelError:
+        """
+        How far the dataset's joints stray from a screw motion, one for both kinds, per
+        axis: the error that, added to the :attr:`tracker_noise` of fitted motions of at
+        least 4 s, leaves the residuals of their fits as large and as long correlated as
+        those of the recorded ones, a median 0.96 mm and 13 mrad over about 0.45 s.
+        """
+        return ModelError(
+            standard_deviations=ObservationNoise(
+                position_standard_deviation=0.00105,
+                orientation_standard_deviation=0.014,
+            ),
+            error_correlation=KnownErrorCorrelation(
+                correlation_seconds=1.45, observation_rate=100.0
+            ),
         )
 
     @property

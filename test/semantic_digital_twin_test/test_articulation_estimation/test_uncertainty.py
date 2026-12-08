@@ -31,6 +31,7 @@ from semantic_digital_twin.articulation_estimation.uncertainty import (
     AxisLineEstimate,
     EstimatedErrorCorrelation,
     KnownErrorCorrelation,
+    ModelError,
     SharedParameterCovariance,
     SlidingDirectionEstimate,
 )
@@ -363,3 +364,71 @@ def test_sliding_direction_covariance_propagates_by_its_derivative():
         child_point=reference_point,
     )
     assert_allclose(estimate.covariance_matrix, jacobian @ jacobian.T, atol=1e-8)
+
+
+def test_a_known_correlation_of_every_third_observation_is_a_third_as_long():
+    """
+    The motion capture's correlation of 0.2 s spans 20 observations at 100 Hz, and
+    6.7 of every third.
+    """
+    correlation = KnownErrorCorrelation.motion_capture_at_100_hz()
+    assert correlation.thinned(stride=3).correlation_time(
+        errors=np.zeros((1, 6))
+    ) == pytest.approx(correlation.correlation_time(errors=np.zeros((1, 6))) / 3)
+
+
+def test_an_estimated_correlation_is_estimated_from_the_thinned_errors_alike():
+    """
+    An estimated correlation reads the correlation from whichever errors it is given.
+    """
+    correlation = EstimatedErrorCorrelation()
+    assert correlation.thinned(stride=3) is correlation
+
+
+# %% The model error
+def test_a_model_error_adds_its_variance_as_often_as_it_outlasts_the_noise():
+    """
+    An error correlated five times as long as the noise adds five times its variance.
+    """
+    noise = ObservationNoise(
+        position_standard_deviation=0.001, orientation_standard_deviation=0.005
+    )
+    model_error = ModelError(
+        standard_deviations=ObservationNoise(
+            position_standard_deviation=0.002, orientation_standard_deviation=0.01
+        ),
+        error_correlation=KnownErrorCorrelation(
+            correlation_seconds=1.0, observation_rate=100.0
+        ),
+    )
+    noise_correlation = KnownErrorCorrelation.motion_capture_at_100_hz()
+    ratio = (
+        model_error.error_correlation.correlation_observations
+        / noise_correlation.correlation_observations
+    )
+    added = model_error.noise_added_to(
+        noise=noise,
+        noise_correlation_time=noise_correlation.correlation_observations,
+        stride=1,
+    )
+    assert added.position_standard_deviation == pytest.approx(
+        np.sqrt(0.001**2 + ratio * 0.002**2)
+    )
+    assert added.orientation_standard_deviation == pytest.approx(
+        np.sqrt(0.005**2 + ratio * 0.01**2)
+    )
+
+
+def test_no_model_error_leaves_the_noise():
+    """
+    A joint that moves exactly along a screw axis adds nothing to the sensor's noise.
+    """
+    noise = ObservationNoise(
+        position_standard_deviation=0.001, orientation_standard_deviation=0.005
+    )
+    assert (
+        ModelError.none().noise_added_to(
+            noise=noise, noise_correlation_time=6.7, stride=3
+        )
+        == noise
+    )

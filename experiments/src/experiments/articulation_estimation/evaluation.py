@@ -10,6 +10,7 @@ from __future__ import annotations
 
 # %% imports
 import time
+from functools import cached_property
 import zlib
 from dataclasses import dataclass, field
 
@@ -35,10 +36,15 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.hypotheses import (
+    ScrewMotionHypotheses,
+    ScrewMotionHypothesis,
+)
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     ErrorCorrelation,
     EstimatedErrorCorrelation,
     KnownErrorCorrelation,
+    ModelError,
 )
 
 
@@ -244,11 +250,136 @@ class ScrewModelError:
 
 
 @dataclass(kw_only=True)
+class HandleSpread:
+    """
+    Where a screw axis predicts the handle from the last fitted pose on, at every
+    :attr:`sampling_step`-th later observation, with the spread its covariance, the
+    tracker's noise and the joint's departure from a screw give each prediction.
+    """
+
+    points: npt.NDArray[np.float64]
+    """
+    The predicted handles, shape (n, 3).
+    """
+
+    covariances: npt.NDArray[np.float64]
+    """
+    Their covariances, shape (n, 3, 3).
+    """
+
+    @classproperty
+    def sampling_step(cls) -> int:
+        """
+        Every how many later observations the handle is predicted.
+        """
+        return 10
+
+    @classproperty
+    def difference_step(cls) -> float:
+        """
+        The step of the screw axis entries by which the prediction is differentiated.
+        """
+        return 1e-6
+
+    @classmethod
+    def from_screw_axis(
+        cls,
+        *,
+        screw_axis_entries: npt.NDArray[np.float64],
+        screw_axis_covariance: npt.NDArray[np.float64],
+        parent_T_child_stack: npt.NDArray[np.float64],
+        start: int,
+        handle: HandlePoint,
+        tracker_noise: ObservationNoise,
+        model_error: ScrewModelError | None,
+    ) -> Self:
+        """
+        :param screw_axis_covariance: The covariance of ``screw_axis_entries``, shape
+            (6, 6).
+        :param start: The last observation the fit saw.
+        :param tracker_noise: The noise of each recorded pose.
+        :param model_error: The joint's departure from a screw, added to the spread, if
+            any.
+        """
+        point = np.r_[handle.point, 1.0]
+
+        def sampled_points(
+            entries: npt.NDArray[np.float64],
+        ) -> npt.NDArray[np.float64]:
+            """
+            :return: Every :attr:`sampling_step`-th handle predicted from ``start`` on.
+            """
+            return (
+                PredictionErrors.predicted_poses(
+                    screw_axis_entries=entries,
+                    parent_T_child_stack=parent_T_child_stack,
+                    start=start,
+                )[:: cls.sampling_step]
+                @ point
+            )[:, :3]
+
+        points = sampled_points(screw_axis_entries)
+        jacobian = np.stack(
+            [
+                (
+                    sampled_points(screw_axis_entries + cls.difference_step * unit)
+                    - points
+                )
+                / cls.difference_step
+                for unit in np.eye(6)
+            ],
+            axis=-1,
+        )
+        covariances = jacobian @ screw_axis_covariance @ np.swapaxes(
+            jacobian, 1, 2
+        ) + SpreadCoverage.tracker_covariance(
+            poses=PredictionErrors.predicted_poses(
+                screw_axis_entries=screw_axis_entries,
+                parent_T_child_stack=parent_T_child_stack,
+                start=start,
+            )[:: cls.sampling_step],
+            start_pose=parent_T_child_stack[start],
+            handle=handle,
+            noise=tracker_noise,
+        )
+        if model_error is not None:
+            covariances = covariances + model_error.covariances(
+                travel_distances=np.r_[
+                    0.0,
+                    np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1)),
+                ]
+            )
+        return cls(points=points, covariances=covariances)
+
+    @classmethod
+    def mixture(
+        cls, *, spreads: list[HandleSpread], probabilities: npt.NDArray[np.float64]
+    ) -> Self:
+        """
+        :param probabilities: The probability of each of ``spreads``, summing to one.
+        :return: The normal spread with the mean and covariance of the mixture.
+        """
+        points = np.einsum("h,hni->ni", probabilities, [s.points for s in spreads])
+        return cls(
+            points=points,
+            covariances=sum(
+                probability
+                * (
+                    spread.covariances
+                    + np.einsum(
+                        "ni,nj->nij", spread.points - points, spread.points - points
+                    )
+                )
+                for spread, probability in zip(spreads, probabilities)
+            ),
+        )
+
+
+@dataclass(kw_only=True)
 class SpreadCoverage:
     """
     How often the recorded handle lies within the region around the predicted one that
-    the fit's covariance and the tracker noise of the start pose and of the recorded pose
-    predict: 68 % and 95 % of the time for a calibrated spread.
+    a :class:`HandleSpread` predicts: 68 % and 95 % of the time for a calibrated spread.
     """
 
     inner_share: float
@@ -275,19 +406,38 @@ class SpreadCoverage:
         """
         return 0.95
 
-    @classproperty
-    def sampling_step(cls) -> int:
+    @classmethod
+    def from_spread(
+        cls,
+        *,
+        spread: HandleSpread,
+        parent_T_child_stack: npt.NDArray[np.float64],
+        start: int,
+        handle: HandlePoint,
+    ) -> Self:
         """
-        Every how many later observations the handle is compared.
+        :param spread: The handles predicted from the observation at ``start`` on.
+        :return: How often the recorded handles lie within its regions.
         """
-        return 10
-
-    @classproperty
-    def difference_step(cls) -> float:
-        """
-        The step of the screw axis entries by which the prediction is differentiated.
-        """
-        return 1e-6
+        recorded = (
+            parent_T_child_stack[start:][:: HandleSpread.sampling_step]
+            @ np.r_[handle.point, 1.0]
+        )[:, :3]
+        errors = spread.points - recorded
+        squared_distances = np.einsum(
+            "ni,nij,nj->n",
+            errors,
+            np.linalg.pinv(spread.covariances, hermitian=True),
+            errors,
+        )
+        return cls(
+            inner_share=float(
+                np.mean(squared_distances <= chi2.ppf(cls.inner_probability, 3))
+            ),
+            outer_share=float(
+                np.mean(squared_distances <= chi2.ppf(cls.outer_probability, 3))
+            ),
+        )
 
     @classmethod
     def from_fit(
@@ -308,64 +458,21 @@ class SpreadCoverage:
         :return: The coverage of the handles predicted from the fit's last observation on.
         """
         start = len(fit.observations.parent_T_child_stack) - 1
-        entries = fit.screw_axis.to_np()
-        point = np.r_[handle.point, 1.0]
-
-        def sampled_poses(
-            screw_axis_entries: npt.NDArray[np.float64],
-        ) -> npt.NDArray[np.float64]:
-            """
-            :return: Every :attr:`sampling_step`-th pose predicted from ``start`` on.
-            """
-            return PredictionErrors.predicted_poses(
-                screw_axis_entries=screw_axis_entries,
+        return cls.from_spread(
+            spread=HandleSpread.from_screw_axis(
+                screw_axis_entries=fit.screw_axis.to_np(),
+                screw_axis_covariance=fit.shared_parameter_covariance(
+                    error_correlation=error_correlation
+                ).screw_axis_covariance_matrix,
                 parent_T_child_stack=parent_T_child_stack,
                 start=start,
-            )[:: cls.sampling_step]
-
-        poses = sampled_poses(entries)
-        points = (poses @ point)[:, :3]
-        recorded_poses = parent_T_child_stack[start:][:: cls.sampling_step]
-        errors = points - (recorded_poses @ point)[:, :3]
-        jacobian = np.stack(
-            [
-                (
-                    (sampled_poses(entries + cls.difference_step * unit) @ point)[:, :3]
-                    - points
-                )
-                / cls.difference_step
-                for unit in np.eye(6)
-            ],
-            axis=-1,
-        )
-        axis_covariance = fit.shared_parameter_covariance(
-            error_correlation=error_correlation
-        ).screw_axis_covariance_matrix
-        covariance = jacobian @ axis_covariance @ np.swapaxes(
-            jacobian, 1, 2
-        ) + cls.tracker_covariance(
-            poses=poses,
-            start_pose=recorded_poses[0],
+                handle=handle,
+                tracker_noise=tracker_noise,
+                model_error=model_error,
+            ),
+            parent_T_child_stack=parent_T_child_stack,
+            start=start,
             handle=handle,
-            noise=tracker_noise,
-        )
-        if model_error is not None:
-            covariance = covariance + model_error.covariances(
-                travel_distances=np.r_[
-                    0.0,
-                    np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1)),
-                ]
-            )
-        squared_distances = np.einsum(
-            "ni,nij,nj->n", errors, np.linalg.pinv(covariance, hermitian=True), errors
-        )
-        return cls(
-            inner_share=float(
-                np.mean(squared_distances <= chi2.ppf(cls.inner_probability, 3))
-            ),
-            outer_share=float(
-                np.mean(squared_distances <= chi2.ppf(cls.outer_probability, 3))
-            ),
         )
 
     @classmethod
@@ -728,6 +835,140 @@ class BeliefFitResult:
 
 
 @dataclass(kw_only=True)
+class HypothesisOutcome:
+    """
+    One hypothesis of a set once the motion reaches a share of its excursion, enough to
+    weigh the set again under other probabilities before any observation.
+    """
+
+    is_revolute: bool
+    """
+    Whether its belief turns the child.
+    """
+
+    log_evidence: float
+    """
+    Its :attr:`ScrewMotionHypothesis.log_evidence`.
+    """
+
+    prediction_errors: PredictionErrors
+    """
+    How well its fit predicts the handle over the rest of the motion.
+    """
+
+
+@dataclass(kw_only=True)
+class AlternativeOutcomes:
+    """
+    The alternatives all sets of a motion share, once the motion reaches a share of its
+    excursion.
+    """
+
+    excursion_fraction: float
+    """
+    The share of the excursion.
+    """
+
+    outcomes: list[HypothesisOutcome] = field(default_factory=list)
+    """
+    Each alternative, in the order of :attr:`PartBoundingBox.alternative_priors`.
+    """
+
+
+@dataclass(kw_only=True)
+class HypothesisSetShare:
+    """
+    The most probable hypothesis of a set once the motion reaches a share of its
+    excursion.
+    """
+
+    excursion_fraction: float
+    """
+    The share of the excursion.
+    """
+
+    prediction_errors: PredictionErrors
+    """
+    How well its fit predicts the handle over the rest of the motion.
+    """
+
+    is_of_the_right_kind: bool
+    """
+    Whether it turns the child where the joint is revolute, or not where it slides.
+    """
+
+    favored_probability: float
+    """
+    The probability of the favored belief given the observations so far.
+    """
+
+    favored: HypothesisOutcome
+    """
+    The favored belief's hypothesis.
+    """
+
+    spread_coverage: SpreadCoverage
+    """
+    How often the recorded handle lies within the spread of the set's prediction: the
+    hypotheses' handle spreads weighed by their probabilities, see
+    :meth:`HandleSpread.mixture`, each with its kind's
+    :meth:`ScrewModelError.measured_on_rbo`.
+    """
+
+
+@dataclass(kw_only=True)
+class HypothesisSetResult:
+    """
+    How a set of a favored belief and the alternatives from the part's box, updated as
+    the observations arrive, predicts the handle.
+    """
+
+    favored_condition: BeliefCondition
+    """
+    How the favored belief relates to the joint.
+    """
+
+    off_angle: float
+    """
+    How far an :attr:`BeliefCondition.OFF` favored belief is turned, in rad; zero
+    otherwise.
+    """
+
+    off_distance: float
+    """
+    How far its hinge is moved, in m; zero otherwise.
+    """
+
+    shares: list[HypothesisSetShare] = field(default_factory=list)
+    """
+    The most probable hypothesis at each share of the excursion.
+    """
+
+    update_seconds: list[float] = field(default_factory=list)
+    """
+    The time each update of the whole set took.
+    """
+
+
+@dataclass(kw_only=True)
+class CompetingBeliefsResult:
+    """
+    Sets of each favored belief and the alternatives from the part's box, which all sets
+    of a motion share, updated as the motion goes on.
+    """
+
+    hypothesis_sets: list[HypothesisSetResult] = field(default_factory=list)
+    """
+    One set per favored belief.
+    """
+
+    alternative_outcomes: list[AlternativeOutcomes] = field(default_factory=list)
+    """
+    The alternatives at each share of the excursion.
+    """
+
+
+@dataclass(kw_only=True)
 class PartialFitResult:
     """
     The fit of the observations up to a share of a joint motion's excursion.
@@ -855,6 +1096,12 @@ class JointMotionResult:
     The fits of the observations up to shares of the excursion.
     """
 
+    competing_beliefs: CompetingBeliefsResult
+    """
+    Sets of each favored belief and the alternatives from the part's box, updated as the
+    motion goes on; none without another recording.
+    """
+
 
 @dataclass(kw_only=True)
 class JointEvaluation:
@@ -891,6 +1138,25 @@ class JointEvaluation:
     are turned and moved.
     """
 
+    favored_probability: float = 0.5
+    """
+    The probability of the favored belief in a hypothesis set before any observation:
+    even odds against all alternatives together.
+    """
+
+    model_error: ModelError = field(default_factory=lambda: RBODataset.model_error)
+    """
+    How far the joints stray from a screw motion, which every hypothesis of a set weighs
+    the errors by.
+    """
+
+    @classproperty
+    def update_step(cls) -> int:
+        """
+        The observations between updates of a hypothesis set: 10 Hz at 100 Hz.
+        """
+        return 10
+
     def evaluate(self) -> JointMotionResult:
         """
         :return: The prediction errors of the full fit and of the partial fits.
@@ -900,6 +1166,13 @@ class JointEvaluation:
             motion=motion, screw_axis_entries=self.full_fit.screw_axis_entries
         )
         excursion = self.full_fit.excursion
+        counts = [
+            max(
+                int(np.argmax(excursion >= fraction * excursion[-1]) + 1),
+                PoseObservations.required_observation_count,
+            )
+            for fraction in self.excursion_fractions
+        ]
         return JointMotionResult(
             interaction_name=motion.interaction.name,
             object_name=motion.interaction.object_name,
@@ -920,14 +1193,13 @@ class JointEvaluation:
             ),
             partial_fits=[
                 self.partial_fit_result(
-                    fraction=fraction,
-                    observation_count=int(
-                        np.argmax(excursion >= fraction * excursion[-1]) + 1
-                    ),
-                    handle=handle,
+                    fraction=fraction, observation_count=count, handle=handle
                 )
-                for fraction in self.excursion_fractions
+                for fraction, count in zip(self.excursion_fractions, counts)
             ],
+            competing_beliefs=self.competing_beliefs_result(
+                handle=handle, observation_counts=counts
+            ),
         )
 
     def partial_fit_result(
@@ -1026,13 +1298,172 @@ class JointEvaluation:
             )
         return results
 
+    @cached_property
+    def part_bounding_box(self) -> PartBoundingBox:
+        """
+        The box around the moving part's mesh at the first observation, in the parent
+        frame.
+        """
+        stack = self.full_fit.motion.observations.parent_T_child_stack
+        return PartBoundingBox.from_points(
+            points=self.full_fit.motion.joint.child_mesh.surface_points(
+                count=HandlePoint.surface_point_count
+            )
+            @ stack[0, :3, :3].T
+            + stack[0, :3, 3]
+        )
+
+    def competing_beliefs_result(
+        self, *, handle: HandlePoint, observation_counts: list[int]
+    ) -> CompetingBeliefsResult:
+        """
+        :param observation_counts: The observations up to each of
+            :attr:`excursion_fractions`.
+        :return: For each of :meth:`beliefs`, a set of it, favored, and the part box's
+            :attr:`PartBoundingBox.alternative_priors`, updated every
+            :attr:`update_step` observations, at each share; none without
+            :attr:`other_recording_screw_axis_entries`.
+        """
+        if self.other_recording_screw_axis_entries is None:
+            return CompetingBeliefsResult()
+        stack = self.full_fit.motion.observations.parent_T_child_stack
+        alternatives = self.part_bounding_box.alternative_priors
+        beliefs = self.beliefs()
+        hypotheses = [
+            ScrewMotionHypothesis(
+                prior=prior,
+                prior_probability=probability,
+                noise=RBODataset.tracker_noise,
+                model_error=self.model_error,
+                error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+            )
+            for prior, probability in [
+                *((belief.prior, self.favored_probability) for belief, _ in beliefs),
+                *(
+                    (prior, (1 - self.favored_probability) / len(alternatives))
+                    for prior in alternatives
+                ),
+            ]
+        ]
+        favored_count = len(hypotheses) - len(alternatives)
+        sets = [
+            ScrewMotionHypotheses(hypotheses=[favored, *hypotheses[favored_count:]])
+            for favored in hypotheses[:favored_count]
+        ]
+        result = CompetingBeliefsResult(
+            hypothesis_sets=[
+                HypothesisSetResult(
+                    favored_condition=belief.condition,
+                    off_angle=off_angle,
+                    off_distance=off_distance,
+                )
+                for belief, (off_angle, off_distance) in beliefs
+            ]
+        )
+        pending = list(zip(self.excursion_fractions, observation_counts))
+        end = max(observation_counts)
+        for count in [*range(self.update_step, end, self.update_step), end]:
+            observations = PoseObservations(parent_T_child_stack=stack[:count])
+            seconds = []
+            for hypothesis in hypotheses:
+                start = time.perf_counter()
+                hypothesis.update(observations=observations)
+                seconds.append(time.perf_counter() - start)
+            for index, set_result in enumerate(result.hypothesis_sets):
+                set_result.update_seconds.append(
+                    seconds[index] + sum(seconds[favored_count:])
+                )
+            while pending and count >= pending[0][1]:
+                fraction, _ = pending.pop(0)
+                outcomes = [
+                    HypothesisOutcome(
+                        is_revolute=hypothesis.prior.is_revolute,
+                        log_evidence=hypothesis.log_evidence,
+                        prediction_errors=PredictionErrors.from_screw_axis(
+                            screw_axis_entries=hypothesis.fit.screw_axis.to_np(),
+                            parent_T_child_stack=stack,
+                            start=count - 1,
+                            handle=handle,
+                        ),
+                    )
+                    for hypothesis in hypotheses
+                ]
+                spreads = [
+                    self.handle_spread(
+                        hypothesis=hypothesis, start=count - 1, handle=handle
+                    )
+                    for hypothesis in hypotheses
+                ]
+                result.alternative_outcomes.append(
+                    AlternativeOutcomes(
+                        excursion_fraction=fraction,
+                        outcomes=outcomes[favored_count:],
+                    )
+                )
+                for index, (hypothesis_set, set_result) in enumerate(
+                    zip(sets, result.hypothesis_sets)
+                ):
+                    members = [index, *range(favored_count, len(hypotheses))]
+                    probabilities = hypothesis_set.probabilities
+                    chosen = outcomes[members[int(np.argmax(probabilities))]]
+                    weighed = probabilities > 0.0
+                    set_result.shares.append(
+                        HypothesisSetShare(
+                            excursion_fraction=fraction,
+                            prediction_errors=chosen.prediction_errors,
+                            is_of_the_right_kind=chosen.is_revolute
+                            == (self.full_fit.motion.joint.kind == JointKind.REVOLUTE),
+                            favored_probability=float(probabilities[0]),
+                            favored=outcomes[index],
+                            spread_coverage=SpreadCoverage.from_spread(
+                                spread=HandleSpread.mixture(
+                                    spreads=[
+                                        spreads[member]
+                                        for member, is_weighed in zip(members, weighed)
+                                        if is_weighed
+                                    ],
+                                    probabilities=probabilities[weighed],
+                                ),
+                                parent_T_child_stack=stack,
+                                start=count - 1,
+                                handle=handle,
+                            ),
+                        )
+                    )
+        return result
+
+    def handle_spread(
+        self, *, hypothesis: ScrewMotionHypothesis, start: int, handle: HandlePoint
+    ) -> HandleSpread | None:
+        """
+        :param start: The last observation the hypothesis saw.
+        :return: Its handle spread with the :meth:`ScrewModelError.measured_on_rbo` of
+            its kind, none where its posterior is not normal.
+        """
+        if hypothesis.screw_axis_covariance_matrix is None:
+            return None
+        return HandleSpread.from_screw_axis(
+            screw_axis_entries=hypothesis.fit.screw_axis.to_np(),
+            screw_axis_covariance=hypothesis.screw_axis_covariance_matrix,
+            parent_T_child_stack=self.full_fit.motion.observations.parent_T_child_stack,
+            start=start,
+            handle=handle,
+            tracker_noise=RBODataset.tracker_noise,
+            model_error=ScrewModelError.measured_on_rbo(
+                kind=(
+                    JointKind.REVOLUTE
+                    if hypothesis.prior.is_revolute
+                    else JointKind.PRISMATIC
+                )
+            ),
+        )
+
     def beliefs(self) -> list[tuple[JointBelief, tuple[float, float]]]:
         """
         :return: The beliefs made from :attr:`other_recording_screw_axis_entries`, one
-            per condition and
-            one per :attr:`off_offsets` for :attr:`BeliefCondition.OFF`, each with
-            the offset it was made with, turned and moved the same way whenever asked
-            for.
+            per condition and one per :attr:`off_offsets` for
+            :attr:`BeliefCondition.OFF`, each with the offset it was made with, turned
+            and moved the same way whenever asked for.
         """
         motion = self.full_fit.motion
         stack = motion.observations.parent_T_child_stack
@@ -1043,13 +1474,6 @@ class JointEvaluation:
         handle_point = HandlePoint.from_motion(
             motion=motion, screw_axis_entries=other_entries
         ).point
-        bounding_box = PartBoundingBox.from_points(
-            points=motion.joint.child_mesh.surface_points(
-                count=HandlePoint.surface_point_count
-            )
-            @ stack[0, :3, :3].T
-            + stack[0, :3, 3]
-        )
         offsets = {
             BeliefCondition.OTHER_RECORDING: [(0.0, 0.0)],
             BeliefCondition.OFF: self.off_offsets,
@@ -1062,7 +1486,7 @@ class JointEvaluation:
                     kind=motion.joint.kind,
                     screw_axis_entries=other_entries,
                     handle_point=stack[0, :3, :3] @ handle_point + stack[0, :3, 3],
-                    bounding_box=bounding_box,
+                    bounding_box=self.part_bounding_box,
                     off_angle=off_angle,
                     off_distance=off_distance,
                     random_numbers=random_numbers,
