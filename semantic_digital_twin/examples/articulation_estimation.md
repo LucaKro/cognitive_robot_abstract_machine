@@ -136,8 +136,9 @@ grasp, for example from joint efforts, and takes out how far the grasp gives und
 origin; an effort estimate gives the opposite, the wrench on the gripper, which
 `WrenchesOnHandle.from_wrenches_on_gripper` turns around. Its
 `HandleObservations` carry the noise, error correlation and model error a hypothesis weighs them by: the
-wrench's noise spreads each observation, while its bias and the grasp's play offset a whole run alike and
-are a model error of the run. The kinematic poses alone echo what the robot was commanded to do, so a
+wrench's noise spreads each observation, while its bias offsets a whole run alike and is a model error
+of the run. The grasp's play is taken up along the force and taken out with the deflection; under a force
+no larger than its noise, its direction is uncertain. The kinematic poses alone echo what the robot was commanded to do, so a
 door the robot pushes along a straight line looks like a slide in them.
 
 ```{code-cell} ipython3

@@ -133,10 +133,15 @@ def deflected_grippers(
 ) -> PoseObservations:
     """
     :return: Where the gripper is while it holds each handle pose with the wrench of
-        the same index through a linear spring of ``grasp``, without play.
+        the same index through a linear spring of ``grasp``, its play taken up along
+        the force.
     """
     stack = handle_poses.copy()
-    stack[:, :3, 3] += wrenches.forces / grasp.translational_stiffness
+    force_magnitudes = np.linalg.norm(wrenches.forces, axis=1, keepdims=True)
+    stack[:, :3, 3] += (
+        wrenches.forces / grasp.translational_stiffness
+        + grasp.play * wrenches.forces / force_magnitudes
+    )
     torques_in_handle = np.einsum(
         "nji,nj->ni", handle_poses[:, :3, :3], wrenches.torques
     )
@@ -356,8 +361,8 @@ def test_the_handle_turns_where_the_commanded_gripper_slides():
 def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
     """
     Over many runs, the corrected positions scatter about the handle's as the stated
-    noise says within a run, by the stated model error of the bias and the play between
-    runs, and stay correlated as long as the stated correlation.
+    noise says within a run, by the stated model error of the bias between runs, and
+    stay correlated as long as the stated correlation.
     """
     grasp = compliance(play=0.002)
     effort_error = EffortError(
@@ -380,8 +385,6 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
     random_numbers = np.random.default_rng(4)
     standardized_within_runs, run_means, correlation_times = [], [], []
     for _ in range(200):
-        played = gripper.parent_T_child_stack.copy()
-        played[:, :3, 3] += random_numbers.uniform(-grasp.play, grasp.play, size=3)
         measured = WrenchesOnHandle(
             forces=wrenches.forces
             + random_numbers.normal(
@@ -394,7 +397,7 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
             torques=wrenches.torques,
         )
         corrected = source.handle_observations(
-            gripper_poses=PoseObservations(parent_T_child_stack=played),
+            gripper_poses=gripper,
             wrenches_on_handle=measured,
         )
         errors = (
@@ -529,33 +532,23 @@ def test_the_bias_offsets_the_mean_of_every_share_of_a_run_alike(share: float):
 
 
 # %% Play
-def test_a_deflection_inside_the_play_stays_uncorrected():
+def test_the_play_is_taken_up_along_the_force():
     """
-    Within the play the spring holds no force, so the gripper's pose is taken as the
-    handle's, which lies at most the play away.
+    Under a force the gripper has moved the play's width along it before the spring
+    holds the handle, so the correction takes out the play with the deflection.
     """
     grasp = compliance(play=0.003)
     handle = drawer_handle_poses(count=30)
-    gripper = handle.copy()
-    gripper[:, :3, 3] += np.random.default_rng(5).uniform(
-        -grasp.play, grasp.play, size=(30, 3)
-    ) / np.sqrt(3)
+    wrenches = smooth_wrenches(count=30, seed=5)
     corrected = correction(
         grasp=grasp, effort_error=exact_effort(), kinematic_noise=exact_kinematics()
     ).handle_observations(
-        gripper_poses=PoseObservations(parent_T_child_stack=gripper),
-        wrenches_on_handle=WrenchesOnHandle(
-            forces=np.zeros((30, 3)), torques=np.zeros((30, 3))
+        gripper_poses=deflected_grippers(
+            handle_poses=handle, wrenches=wrenches, grasp=grasp
         ),
+        wrenches_on_handle=wrenches,
     )
-    assert_allclose(corrected.observations.parent_T_child_stack, gripper)
-    assert np.all(
-        np.linalg.norm(
-            corrected.observations.parent_T_child_stack[:, :3, 3] - handle[:, :3, 3],
-            axis=1,
-        )
-        <= grasp.play
-    )
+    assert_allclose(corrected.observations.parent_T_child_stack, handle, atol=1e-12)
 
 
 # %% Wrong stiffness

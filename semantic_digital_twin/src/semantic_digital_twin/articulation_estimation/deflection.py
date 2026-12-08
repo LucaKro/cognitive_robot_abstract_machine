@@ -36,7 +36,7 @@ from semantic_digital_twin.articulation_estimation.uncertainty import (
 class GraspCompliance:
     """
     How far a grasp gives under a wrench: a linear spring between the gripper and the
-    handle, with play in which it holds no force.
+    handle behind a dead band, the play, that a force takes up along its direction.
     """
 
     translational_stiffness: float
@@ -53,8 +53,8 @@ class GraspCompliance:
 
     play: float = 0.0
     """
-    How far the gripper moves relative to the handle, along each axis, before the spring
-    holds any force, in meters.
+    How far the gripper moves relative to the handle, in any direction, before the
+    spring holds any force, in meters.
     """
 
     def __post_init__(self) -> None:
@@ -78,6 +78,21 @@ class GraspCompliance:
                 rotational_stiffnesses=self.rotational_stiffnesses.tolist(),
                 play=self.play,
             )
+
+    def predict_gripper_offsets(
+        self, *, forces: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param forces: Forces on the handle in N, shape (n, 3).
+        :return: How far the gripper lies from the handle under each force, in meters,
+            shape (n, 3): the spring's deflection and the play, both along the force;
+            nothing under no force.
+        """
+        magnitudes = np.linalg.norm(forces, axis=1, keepdims=True)
+        directions = np.divide(
+            forces, magnitudes, out=np.zeros_like(forces), where=magnitudes > 0.0
+        )
+        return forces / self.translational_stiffness + self.play * directions
 
     @property
     def stiff_axes(self) -> npt.NDArray[np.bool_]:
@@ -203,11 +218,13 @@ class HandleObservations:
 @dataclass(kw_only=True)
 class DeflectionCorrection:
     """
-    Observes a grasped handle as the gripper's pose from the kinematics with the
-    deflection of the grasp under the estimated wrench taken out.
+    Observes a grasped handle as the gripper's kinematic pose less the grasp's
+    deflection.
 
-    The wrench's noise spreads each observation; its bias and the play offset every
-    observation of a run alike, so they are a model error of the whole run.
+    The wrench's noise spreads each observation; its bias offsets a whole run alike.
+
+    .. note:: Under a force no larger than its noise, the direction the play is taken
+        up in is uncertain, an error up to the play that the stated noise leaves out.
     """
 
     compliance: GraspCompliance
@@ -275,7 +292,7 @@ class DeflectionCorrection:
         )
         neighbor_count = self.effort_error.neighbor_count
         corrected = stack[neighbor_count : len(stack) - neighbor_count].copy()
-        corrected[:, :3, 3] -= forces / self.compliance.translational_stiffness
+        corrected[:, :3, 3] -= self.compliance.predict_gripper_offsets(forces=forces)
         stiff = self.compliance.stiff_axes
         turns = np.zeros_like(torques)
         turns[:, stiff] = (
@@ -340,17 +357,14 @@ class DeflectionCorrection:
     @property
     def model_error(self) -> ModelError:
         """
-        The deflection the wrench bias implies and the play: one offset every pose of a
-        run shares, however many have arrived.
+        The deflection the wrench bias implies: one offset every pose of a run shares,
+        however many have arrived.
         """
         return ModelError(
             standard_deviations=ObservationNoise(
-                position_standard_deviation=float(
-                    np.hypot(
-                        self.effort_error.force_bias_standard_deviation
-                        / self.compliance.translational_stiffness,
-                        self.compliance.play / np.sqrt(3),
-                    )
+                position_standard_deviation=(
+                    self.effort_error.force_bias_standard_deviation
+                    / self.compliance.translational_stiffness
                 ),
                 orientation_standard_deviations=self.torque_deflection(
                     torque_standard_deviation=(
