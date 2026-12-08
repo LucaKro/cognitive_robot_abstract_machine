@@ -132,17 +132,70 @@ class PartBoundingBox:
     Its largest coordinates, shape (3,).
     """
 
+    @classproperty
+    def equal_spread_tolerance(cls) -> float:
+        """
+        The relative difference below which two principal spreads count as equal, so
+        that no axis between them is preferred.
+        """
+        return 1e-9
+
     @classmethod
     def from_points(cls, *, points: npt.NDArray[np.float64]) -> Self:
         """
         :param points: Points of the part's surface, shape (n, 3).
         """
         centre = points.mean(axis=0)
-        axes = np.linalg.svd(points - centre, full_matrices=False)[2]
+        axes = cls.principal_axes(offsets=points - centre)
         local = (points - centre) @ axes.T
         return cls(
             centre=centre, axes=axes, lower=local.min(axis=0), upper=local.max(axis=0)
         )
+
+    @classmethod
+    def principal_axes(
+        cls, *, offsets: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param offsets: The points' offsets from their centre, shape (n, 3).
+        :return: The principal axes as rows, by decreasing spread; axes of equal spread,
+            to within :attr:`equal_spread_tolerance`, are the parent frame's axes
+            closest to the span they share, in the parent frame's order.
+        """
+        _, spreads, axes = np.linalg.svd(offsets, full_matrices=False)
+        group_starts = 1 + np.flatnonzero(
+            ~np.isclose(
+                spreads[1:], spreads[:-1], rtol=cls.equal_spread_tolerance, atol=0.0
+            )
+        )
+        return np.vstack(
+            [
+                cls.projected_parent_axes(span=group) if len(group) > 1 else group
+                for group in np.split(axes, group_starts)
+            ]
+        )
+
+    @classmethod
+    def projected_parent_axes(
+        cls, *, span: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param span: Orthonormal rows that span a subspace of the parent frame.
+        :return: As many orthonormal rows spanning the same subspace, each the parent
+            axis that projects furthest into what is left of it, the first of those
+            that project equally far.
+        """
+        basis = []
+        for _ in span:
+            projections = np.eye(3) @ span.T @ span
+            for chosen in basis:
+                projections -= np.outer(projections @ chosen, chosen)
+            lengths = np.linalg.norm(projections, axis=1)
+            longest = np.flatnonzero(
+                lengths >= np.max(lengths) * (1.0 - cls.equal_spread_tolerance)
+            )[0]
+            basis.append(projections[longest] / lengths[longest])
+        return np.array(basis)
 
     @property
     def edge_hinges(self) -> list[ScrewAxis]:
