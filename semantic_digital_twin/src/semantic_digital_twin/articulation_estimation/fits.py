@@ -391,6 +391,9 @@ class ScrewMotionParameters:
         :return: A copy whose child turns by at most half a revolution between
             consecutive positions, as between consecutive observed poses, each longer
             step shortened by whole revolutions; it predicts the same orientations.
+
+        .. warning:: Observations thinned from denser ones can be more than half a
+            revolution apart; this then shortens steps that were right.
         """
         rotation_rate = np.linalg.norm(self.screw_axis_entries[:3])
         if rotation_rate == 0.0:
