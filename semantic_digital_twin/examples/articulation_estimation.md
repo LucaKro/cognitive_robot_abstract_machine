@@ -585,17 +585,6 @@ for the correlation times $\tau_m$ of the model error and $\tau_n$ of the noise,
 errors' long-run mean. Without it, a wobble counts as evidence for whichever belief bends with it. This
 door is simulated as an exact hinge, so it has `ModelError.none()`.
 
-The alternatives are best located from what the twin knows, such as the hinges and slides along the
-edges of the part's bounding box, rather than left free. A hinge believed only to lie within 2 m of the
-handle, in any direction, recovers hinges up to about 3 m away under a motion tracker's noise and about
-2 m under a robot's; it fits farther ones too close, and one 10 m away loses to a free slide. In
-simulated openings of drawers, doors and flaps with no belief from the twin, such a free hinge and free
-slide ended at least 90 % sure of the wrong kind in 54-67 % of runs with the robot's own kinematics and
-efforts, and in 64-68 % with a head camera, against 0-7 % and 0-1 % with 15 alternatives along a
-bounding box. The free hinge's wide belief allows many axes it does not need, which costs it evidence: it
-trailed the free slide by 5-10 nats early in every door and flap, more than a robot's observations make
-up for.
-
 ```{code-cell} ipython3
 :tags: [remove-cell]
 assert door_hypotheses.most_likely.prior is vague_hinge
