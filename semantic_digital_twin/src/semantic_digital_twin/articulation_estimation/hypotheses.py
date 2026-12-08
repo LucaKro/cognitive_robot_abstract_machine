@@ -386,16 +386,17 @@ class ScrewMotionHypotheses:
         cls,
         *,
         favored: ArticulationPrior,
-        favored_probability: float,
         alternatives: list[ArticulationPrior],
         noise: ObservationNoise,
         model_error: ModelError,
         error_correlation: ErrorCorrelation,
+        favored_probability: float = 0.2,
     ) -> Self:
         """
         :param favored: The belief held, such as a semantic digital twin's.
-        :param favored_probability: Its probability before any observation; the
-            alternatives share the rest equally.
+        :param favored_probability: How much to trust the favored belief: its
+            probability before any observation, the alternatives sharing the rest
+            equally.
         :param alternatives: The beliefs it competes with.
         :param noise: The noise the sensor adds to each observation.
         :param model_error: How far the joint strays from any screw motion, the same

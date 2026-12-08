@@ -4,6 +4,8 @@ Tests of competing beliefs about a motion, each refit as observations arrive.
 
 from __future__ import annotations
 
+import inspect
+
 # %% Imports
 from dataclasses import replace
 
@@ -325,6 +327,35 @@ def test_the_favored_belief_and_its_alternatives_share_the_prior_probability(
     )
     assert [hypothesis.prior_probability for hypothesis in hypotheses.hypotheses] == (
         pytest.approx([0.6, 0.2, 0.2])
+    )
+
+
+def test_the_favored_belief_is_trusted_at_the_chosen_weight_by_default(
+    tracker_noise: ObservationNoise,
+):
+    """
+    Without a stated trust in the favored belief, it starts at the default weight, and
+    the alternatives share the rest equally.
+    """
+    default = (
+        inspect.signature(ScrewMotionHypotheses.from_favored_belief)
+        .parameters["favored_probability"]
+        .default
+    )
+    motion = screw_motions()["revolute"]
+    beliefs = [
+        true_belief(motion=motion, direction_degrees=degrees, line=0.05)
+        for degrees in (5.0, 10.0, 20.0)
+    ]
+    hypotheses = ScrewMotionHypotheses.from_favored_belief(
+        favored=beliefs[0],
+        alternatives=beliefs[1:],
+        noise=tracker_noise,
+        model_error=ModelError.none(),
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+    )
+    assert [hypothesis.prior_probability for hypothesis in hypotheses.hypotheses] == (
+        pytest.approx([default, (1 - default) / 2, (1 - default) / 2])
     )
 
 
