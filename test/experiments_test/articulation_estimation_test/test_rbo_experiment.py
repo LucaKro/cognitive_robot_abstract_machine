@@ -769,6 +769,32 @@ def belief_of(
     )
 
 
+def test_a_box_of_equal_spreads_lies_along_the_parent_axes():
+    """
+    A unit cube spreads equally along every direction, so no principal axis is preferred
+    and the box takes the parent frame's axes.
+    """
+    assert_allclose(unit_cube_box().axes, np.eye(3), atol=1e-12)
+
+
+def test_a_box_of_two_equal_spreads_keeps_its_distinct_axis():
+    """
+    A square bar keeps its long axis, and its two equal cross-section axes take the
+    parent frame's axes in that cross-section.
+    """
+    corners = np.array(
+        [[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-1.5, 1.5)]
+    )
+
+    box = PartBoundingBox.from_points(points=corners)
+
+    assert_allclose(
+        np.abs(box.axes),
+        [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        atol=1e-12,
+    )
+
+
 def test_a_box_gives_a_hinge_on_each_edge_and_a_slide_along_each_axis():
     """
     A box has twelve edges to turn about and three axes to slide along; each edge
