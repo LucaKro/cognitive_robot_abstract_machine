@@ -276,9 +276,29 @@ class ScrewMotionRefinement:
         :param parameters: The motion to start from.
         :param iteration_count: The most steps to take.
         :return: The motion at which the refinement stopped, with the first position
-            zero, the last not negative and the screw axis entries, divided by
+            zero, the last not negative, the screw axis entries, divided by
             :attr:`ObservationNoise.exponential_coordinate_standard_deviations`, of
-            length one.
+            length one, and at most half a revolution between consecutive positions.
+        """
+        refined = self.take_damped_steps(
+            parameters=parameters, iteration_count=iteration_count
+        )
+        within_half_a_revolution = refined.copy_with_steps_within_half_a_revolution()
+        if np.array_equal(within_half_a_revolution.positions, refined.positions):
+            return refined
+        return self.take_damped_steps(
+            parameters=within_half_a_revolution, iteration_count=iteration_count
+        ).copy_with_steps_within_half_a_revolution()
+
+    def take_damped_steps(
+        self, *, parameters: ScrewMotionParameters, iteration_count: int
+    ) -> ScrewMotionParameters:
+        """
+        :param parameters: The motion to start from.
+        :param iteration_count: The most steps to take.
+        :return: The motion at which the damped steps stopped, normalized as
+            :meth:`refine` returns it but with any number of revolutions between
+            consecutive positions.
         """
         reference, positions, screw_axis, _ = screw_motion_least_squares.refine(
             self.observations.parent_T_child_stack,

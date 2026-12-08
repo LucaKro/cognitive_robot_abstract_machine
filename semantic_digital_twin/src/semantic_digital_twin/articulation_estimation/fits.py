@@ -329,6 +329,26 @@ class ScrewMotionParameters:
             positions=self.positions * scale,
         )
 
+    def copy_with_steps_within_half_a_revolution(self) -> Self:
+        """
+        :return: A copy whose child turns by at most half a revolution between
+            consecutive positions, as between consecutive observed poses, each longer
+            step shortened by whole revolutions; it predicts the same orientations.
+        """
+        rotation_rate = np.linalg.norm(self.screw_axis_entries[:3])
+        if rotation_rate == 0.0:
+            return self
+        revolution = 2.0 * np.pi / rotation_rate
+        steps = np.diff(self.positions)
+        steps -= revolution * np.round(steps / revolution)
+        positions = np.concatenate([[0.0], np.cumsum(steps)]) + self.positions[0]
+        sign = 1.0 if positions[-1] >= 0.0 else -1.0
+        return replace(
+            self,
+            positions=sign * positions,
+            screw_axis_entries=sign * self.screw_axis_entries,
+        )
+
     @property
     def predicted_parent_T_child_stack(self) -> npt.NDArray[np.float64]:
         """
