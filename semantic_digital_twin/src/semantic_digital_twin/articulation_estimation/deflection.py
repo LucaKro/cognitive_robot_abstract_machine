@@ -248,7 +248,7 @@ class DeflectionCorrection:
     arrive.
     """
 
-    def handle_observations(
+    def observe_handle(
         self, *, gripper_poses: PoseObservations, wrenches_on_handle: WrenchesOnHandle
     ) -> HandleObservations:
         """
@@ -329,7 +329,7 @@ class DeflectionCorrection:
                 self.compliance.stiff_axes,
                 np.hypot(
                     self.kinematic_noise.orientation_standard_deviations,
-                    self.torque_deflection(
+                    self.estimate_rotation_spread(
                         torque_standard_deviation=(
                             self.effort_error.torque_noise_standard_deviation
                             / averaging
@@ -366,7 +366,7 @@ class DeflectionCorrection:
                     self.effort_error.force_bias_standard_deviation
                     / self.compliance.translational_stiffness
                 ),
-                orientation_standard_deviations=self.torque_deflection(
+                orientation_standard_deviations=self.estimate_rotation_spread(
                     torque_standard_deviation=(
                         self.effort_error.torque_bias_standard_deviation
                     )
@@ -375,7 +375,7 @@ class DeflectionCorrection:
             error_correlation=ConstantErrorCorrelation(),
         )
 
-    def torque_deflection(
+    def estimate_rotation_spread(
         self, *, torque_standard_deviation: float
     ) -> npt.NDArray[np.float64]:
         """

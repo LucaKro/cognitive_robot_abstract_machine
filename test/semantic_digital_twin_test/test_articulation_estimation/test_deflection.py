@@ -258,7 +258,7 @@ def test_a_noise_free_linear_spring_is_taken_out_exactly(
     wrenches = smooth_wrenches(count=40, seed=1)
     corrected = correction(
         grasp=grasp, effort_error=exact_effort(), kinematic_noise=exact_kinematics()
-    ).handle_observations(
+    ).observe_handle(
         gripper_poses=deflected_grippers(
             handle_poses=handle, wrenches=wrenches, grasp=grasp
         ),
@@ -277,7 +277,7 @@ def test_the_wrench_on_the_gripper_corrects_with_the_opposite_sign():
     on_handle = smooth_wrenches(count=40, seed=8)
     corrected = correction(
         grasp=grasp, effort_error=exact_effort(), kinematic_noise=exact_kinematics()
-    ).handle_observations(
+    ).observe_handle(
         gripper_poses=deflected_grippers(
             handle_poses=handle, wrenches=on_handle, grasp=grasp
         ),
@@ -345,7 +345,7 @@ def test_the_handle_turns_where_the_commanded_gripper_slides():
         )
         * grasp.stiff_axes,
     )
-    corrected = source.handle_observations(
+    corrected = source.observe_handle(
         gripper_poses=PoseObservations(parent_T_child_stack=stack),
         wrenches_on_handle=measured,
     )
@@ -413,7 +413,7 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
             ),
             torques=wrenches.torques,
         )
-        corrected = source.handle_observations(
+        corrected = source.observe_handle(
             gripper_poses=gripper,
             wrenches_on_handle=measured,
         )
@@ -506,7 +506,7 @@ def test_the_bias_offsets_the_mean_of_every_share_of_a_run_alike(share: float):
             torques=wrenches.torques,
         )
         runs.append(
-            source.handle_observations(
+            source.observe_handle(
                 gripper_poses=PoseObservations(parent_T_child_stack=observed),
                 wrenches_on_handle=measured,
             )
@@ -559,7 +559,7 @@ def test_the_play_is_taken_up_along_the_force():
     wrenches = smooth_wrenches(count=30, seed=5)
     corrected = correction(
         grasp=grasp, effort_error=exact_effort(), kinematic_noise=exact_kinematics()
-    ).handle_observations(
+    ).observe_handle(
         gripper_poses=deflected_grippers(
             handle_poses=handle, wrenches=wrenches, grasp=grasp
         ),
@@ -582,7 +582,7 @@ def test_a_wrong_stiffness_leaves_the_difference_of_the_deflections():
         grasp=assumed_grasp,
         effort_error=exact_effort(),
         kinematic_noise=exact_kinematics(),
-    ).handle_observations(
+    ).observe_handle(
         gripper_poses=deflected_grippers(
             handle_poses=handle, wrenches=wrenches, grasp=true_grasp
         ),
@@ -647,6 +647,10 @@ def test_an_invalid_compliance_raises(
     rotational_stiffnesses: npt.NDArray[np.float64],
     play: float,
 ):
+    """
+    A grasp needs a positive translational stiffness, three rotational stiffnesses none
+    negative and not exactly two zero, and a play that is not negative.
+    """
     with pytest.raises(InvalidComplianceError):
         GraspCompliance(
             translational_stiffness=translational_stiffness,
@@ -656,12 +660,15 @@ def test_an_invalid_compliance_raises(
 
 
 def test_a_wrench_per_pose_is_required():
+    """
+    A pose without its own wrench estimate cannot be corrected.
+    """
     with pytest.raises(MismatchedWrenchCountError):
         correction(
             grasp=compliance(),
             effort_error=exact_effort(),
             kinematic_noise=exact_kinematics(),
-        ).handle_observations(
+        ).observe_handle(
             gripper_poses=PoseObservations(
                 parent_T_child_stack=drawer_handle_poses(count=10)
             ),
@@ -672,6 +679,9 @@ def test_a_wrench_per_pose_is_required():
 
 
 def test_a_negative_neighbor_count_raises():
+    """
+    No wrench can be averaged over fewer than its own estimate.
+    """
     with pytest.raises(InvalidNeighborCountError):
         EffortError(
             force_noise_standard_deviation=0.0,
@@ -704,7 +714,7 @@ def test_too_few_poses_to_average_the_wrenches_over_raise(missing_count: int):
             grasp=compliance(),
             effort_error=effort_error,
             kinematic_noise=exact_kinematics(),
-        ).handle_observations(
+        ).observe_handle(
             gripper_poses=PoseObservations(
                 parent_T_child_stack=drawer_handle_poses(count=count)
             ),
