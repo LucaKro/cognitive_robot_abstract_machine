@@ -231,6 +231,10 @@ class ScrewMotionHypothesis:
         :return: Every :attr:`used_stride`-th of them, the stride doubled first, and
             the positions of :attr:`parameters` thinned with it, until at most
             :attr:`observation_budget` are left.
+
+        .. warning:: The used poses keep the half revolution between consecutive poses
+            of :class:`PoseObservations` only while the child turns by less than that
+            in :attr:`used_stride` observations, or the refinement shortens right steps.
         """
         while (
             len(range(0, len(observations.parent_T_child_stack), self.used_stride))
@@ -387,14 +391,13 @@ class ScrewMotionHypotheses:
         noise: ObservationNoise,
         model_error: ModelError,
         error_correlation: ErrorCorrelation,
-        favored_probability: float = 0.35,
+        favored_probability: float = 0.2,
     ) -> Self:
         """
         :param favored: The belief held, such as a semantic digital twin's.
         :param favored_probability: How much to trust the favored belief: its
             probability before any observation, the alternatives sharing the rest
-            equally. The default was chosen on sets built from the RBO dataset, where
-            the favored belief is of the right kind in 80 % of cases by construction.
+            equally.
         :param alternatives: The beliefs it competes with.
         :param noise: The noise the sensor adds to each observation.
         :param model_error: How far the joint strays from any screw motion, the same
