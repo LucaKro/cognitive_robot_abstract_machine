@@ -10,7 +10,7 @@ from __future__ import annotations
 
 # %% Imports
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import numpy.typing as npt
@@ -235,21 +235,34 @@ class SharedParameterCovariance:
     can move without changing any prediction.
     """
 
+    unobserved_rotation_twists: npt.NDArray[np.float64] = field(
+        default_factory=lambda: np.zeros((0, 6))
+    )
+    """
+    The twists of the pose at position zero about the axes of the child whose
+    orientation is not observed, shape (k, 6), see
+    :meth:`ObservationNoise.unobserved_rotation_twists`.
+    """
+
     @property
     def unobservable_directions(self) -> npt.NDArray[np.float64]:
         """
-        An orthonormal basis, shape (12, 2), of the two changes of the shared numbers that
+        An orthonormal basis, shape (12, 2 + k), of the changes of the shared numbers that
         change no prediction once the positions follow: moving the pose at position zero
-        along the screw axis while shifting every position back, and scaling the screw
-        axis while dividing the positions by the same factor.
+        along the screw axis while shifting every position back, scaling the screw axis
+        while dividing the positions by the same factor, and each of the
+        :attr:`unobserved_rotation_twists`.
         """
         zero = np.zeros(6)
-        directions = np.stack(
+        directions = np.column_stack(
             [
                 np.concatenate([self.screw_axis_entries, zero]),
                 np.concatenate([zero, self.screw_axis_entries]),
-            ],
-            axis=1,
+                *(
+                    np.concatenate([twist, zero])
+                    for twist in self.unobserved_rotation_twists
+                ),
+            ]
         )
         return np.linalg.qr(directions)[0]
 

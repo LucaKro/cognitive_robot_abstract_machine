@@ -188,6 +188,22 @@ class ObservationNoise:
         """
         return bool(np.all(np.isfinite(self.orientation_standard_deviations)))
 
+    def unobserved_rotation_twists(
+        self, *, parent_T_child: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param parent_T_child: A pose of the child, shape (4, 4).
+        :return: The twists in the parent frame that turn that pose about each axis of
+            the child whose orientation is not observed, through the child's origin,
+            shape (k, 6) with the rotation first.
+        """
+        directions = parent_T_child[:3, :3][
+            :, ~np.isfinite(self.orientation_standard_deviations)
+        ].T
+        return np.hstack(
+            [directions, np.cross(parent_T_child[:3, 3], directions)]
+        ).reshape(-1, 6)
+
     @property
     def exponential_coordinate_standard_deviations(self) -> npt.NDArray[np.float64]:
         """

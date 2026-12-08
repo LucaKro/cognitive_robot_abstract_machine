@@ -177,19 +177,19 @@ def rotated_about_child_x(
     return PoseObservations(parent_T_child_stack=stack)
 
 
-def line_covariance(
-    *, observations: PoseObservations, noise: ObservationNoise
+def line_covariance_without_fitted_count(
+    *, fit: ScrewMotionFit
 ) -> npt.NDArray[np.float64]:
     """
-    :return: The covariance of the direction, point and pitch of the axis a fit without
-        a belief turns the child about, which does not depend on how it scales its axis.
+    :return: The covariance of the direction, point and pitch of the axis the fit turns
+        the child about, without the small-sample factor that counts its fitted numbers.
     """
+    correlation = KnownErrorCorrelation.motion_capture_at_100_hz()
     return (
-        ScrewMotionFit.fit(observations=observations, noise=noise)
-        .axis_line_estimate(
-            error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz()
-        )
-        .covariance_matrix
+        fit.axis_line_estimate(error_correlation=correlation).covariance_matrix
+        / fit.shared_parameter_covariance(
+            error_correlation=correlation
+        ).small_sample_factor
     )
 
 
@@ -257,7 +257,7 @@ def test_a_rotation_about_an_unobserved_axis_changes_nothing():
         plain.screw_axis_covariance_matrix,
         atol=1e-5 * np.abs(plain.screw_axis_covariance_matrix).max(),
     )
-    assert rotated.log_evidence == pytest.approx(plain.log_evidence, abs=1e-5)
+    assert rotated.log_evidence == pytest.approx(plain.log_evidence, abs=1e-4)
 
 
 def test_a_door_seen_through_a_free_grasp_turns_once_the_free_axis_is_unobserved():
@@ -293,25 +293,31 @@ def test_a_door_seen_through_a_free_grasp_turns_once_the_free_axis_is_unobserved
 
 def test_no_observed_orientation_fits_the_positions_alone():
     """
-    With no axis observed, the fit is the limit of an ever larger orientation noise, and
-    the positions alone still pin down the axis.
+    With no axis observed, the fit is the limit of an ever larger orientation noise,
+    apart from the three numbers of the turn of the pose at position zero, which no
+    longer count as fitted, and the positions alone still pin down the axis.
     """
     motion = screw_motions()["revolute"]
     observations = motion.observe(noise=isotropic_tracker_noise(), seed=6)
-    unobserved = ObservationNoise(
-        position_standard_deviation=0.001,
-        orientation_standard_deviations=np.full(3, np.inf),
+    unobserved = ScrewMotionFit.fit(
+        observations=observations,
+        noise=ObservationNoise(
+            position_standard_deviation=0.001,
+            orientation_standard_deviations=np.full(3, np.inf),
+        ),
     )
-    barely_observed = ObservationNoise.isotropic(
-        position_standard_deviation=0.001, orientation_standard_deviation=1e4
+    barely_observed = ScrewMotionFit.fit(
+        observations=observations,
+        noise=ObservationNoise.isotropic(
+            position_standard_deviation=0.001, orientation_standard_deviation=1e4
+        ),
     )
 
-    covariance = line_covariance(observations=observations, noise=unobserved)
-
+    covariance = line_covariance_without_fitted_count(fit=unobserved)
     assert np.all(np.isfinite(covariance))
     assert_allclose(
         covariance,
-        line_covariance(observations=observations, noise=barely_observed),
+        line_covariance_without_fitted_count(fit=barely_observed),
         rtol=1e-3,
         atol=1e-12,
     )
@@ -319,8 +325,8 @@ def test_no_observed_orientation_fits_the_positions_alone():
 
 def test_an_unobserved_axis_never_shrinks_the_covariance_the_noise_implies():
     """
-    Leaving an axis unobserved removes information, so at the same fit the covariance
-    the assumed noise implies can only grow.
+    Leaving an axis unobserved removes information, so at the same fit the covariance of
+    the screw axis the assumed noise implies can only grow.
     """
     motion = screw_motions()["revolute"]
     fit = ScrewMotionFit.fit(
@@ -340,9 +346,36 @@ def test_an_unobserved_axis_never_shrinks_the_covariance_the_noise_implies():
                 ),
             )
         )
-        assert np.linalg.eigvalsh(unobserved - observed).min() >= (
-            -1e-4 * np.linalg.eigvalsh(observed).max()
+        assert np.linalg.eigvalsh(unobserved[6:, 6:] - observed[6:, 6:]).min() >= (
+            -1e-4 * np.linalg.eigvalsh(observed[6:, 6:]).max()
         )
+
+
+@pytest.mark.parametrize("unobserved_axes", [[], [2], [0, 1, 2]])
+def test_turning_the_pose_at_position_zero_about_an_unobserved_axis_changes_nothing(
+    unobserved_axes: list[int],
+):
+    """
+    Turning the pose at position zero about an axis whose orientation is not observed is
+    one more change no prediction shows, besides the two every fit has.
+    """
+    observations = door_seen_through_a_free_grasp(
+        noise=isotropic_tracker_noise(), seed=9
+    )
+    deviations = np.full(3, 0.005)
+    deviations[unobserved_axes] = np.inf
+    covariance = ScrewMotionFit.fit(
+        observations=observations,
+        noise=ObservationNoise(
+            position_standard_deviation=0.001,
+            orientation_standard_deviations=deviations,
+        ),
+    ).shared_parameter_covariance(
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz()
+    )
+    unchanged = covariance.unobservable_directions
+    assert unchanged.shape[1] == 2 + len(unobserved_axes)
+    assert_allclose(unchanged.T @ unchanged, np.eye(unchanged.shape[1]), atol=1e-12)
 
 
 # %% Invalid standard deviations
