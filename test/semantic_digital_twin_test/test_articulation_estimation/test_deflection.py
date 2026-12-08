@@ -19,6 +19,7 @@ from semantic_digital_twin.articulation_estimation.deflection import (
     DeflectionCorrection,
     EffortError,
     GraspCompliance,
+    HandleObservations,
     WrenchesOnHandle,
 )
 from semantic_digital_twin.articulation_estimation.exceptions import (
@@ -35,12 +36,12 @@ from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
     PoseObservations,
 )
+from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     KnownErrorCorrelation,
-    ModelError,
 )
 from .test_hypotheses import hinge_through
-from .test_priors import slide_along
+from .test_priors import angle_between, slide_along
 
 
 # %% Helpers
@@ -210,34 +211,38 @@ def gripper_pushed_along_the_door_tangent(
     )
 
 
-def hinge_against_slide_probability(
-    *,
-    observations: PoseObservations,
-    noise: ObservationNoise,
-    model_error: ModelError,
-    error_correlation: KnownErrorCorrelation,
-) -> float:
+def door_hinge() -> ArticulationPrior:
     """
-    :return: The probability of the door's hinge against a slide along the door's first
-        motion, at even odds, given ``observations``.
+    :return: The belief in the door's true hinge, 5° and 2 cm wide.
+    """
+    return hinge_through(
+        point=np.zeros(3),
+        direction=np.array([0.0, 0.0, 1.0]),
+        direction_degrees=5.0,
+        line=0.02,
+    )
+
+
+def door_against_a_slide(
+    *, observations: PoseObservations, weighing: HandleObservations
+) -> ScrewMotionHypotheses:
+    """
+    :return: :func:`door_hinge` at even odds against a slide along the door's first
+        motion, updated with ``observations`` weighed by the noise, model error and
+        correlation of ``weighing``.
     """
     hypotheses = ScrewMotionHypotheses.from_favored_belief(
-        favored=hinge_through(
-            point=np.zeros(3),
-            direction=np.array([0.0, 0.0, 1.0]),
-            direction_degrees=5.0,
-            line=0.02,
-        ),
+        favored=door_hinge(),
         favored_probability=0.5,
         alternatives=[
             slide_along(direction=np.array([0.0, 1.0, 0.0]), direction_degrees=10.0)
         ],
-        noise=noise,
-        model_error=model_error,
-        error_correlation=error_correlation,
+        noise=weighing.noise,
+        model_error=weighing.model_error,
+        error_correlation=weighing.error_correlation,
     )
     hypotheses.update(observations=observations)
-    return float(hypotheses.probabilities[0])
+    return hypotheses
 
 
 # %% Exact recovery
@@ -287,8 +292,8 @@ def test_the_wrench_on_the_gripper_corrects_with_the_opposite_sign():
 def test_the_handle_turns_where_the_commanded_gripper_slides():
     """
     A gripper commanded along a straight line while the door holds the handle on its arc
-    reports a slide; the corrected observations show the hinge, at least three to one
-    with the wrench bias counted as an error of the whole run.
+    reports a slide; weighed alike, with the wrench's noise and bias, the corrected
+    observations show the hinge where it is.
     """
     grasp = compliance()
     effort_error = EffortError(
@@ -319,7 +324,6 @@ def test_the_handle_turns_where_the_commanded_gripper_slides():
             )
         ).as_matrix()
     )
-    gripper = PoseObservations(parent_T_child_stack=stack)
     measured = WrenchesOnHandle(
         forces=wrenches.forces
         + random_numbers.normal(
@@ -330,31 +334,44 @@ def test_the_handle_turns_where_the_commanded_gripper_slides():
             size=wrenches.forces.shape,
         ),
         torques=wrenches.torques
-        + random_numbers.normal(
-            scale=effort_error.torque_noise_standard_deviation,
-            size=wrenches.torques.shape,
+        + (
+            random_numbers.normal(
+                scale=effort_error.torque_bias_standard_deviation, size=3
+            )
+            + random_numbers.normal(
+                scale=effort_error.torque_noise_standard_deviation,
+                size=wrenches.torques.shape,
+            )
         )
         * grasp.stiff_axes,
     )
     corrected = source.handle_observations(
-        gripper_poses=gripper, wrenches_on_handle=measured
+        gripper_poses=PoseObservations(parent_T_child_stack=stack),
+        wrenches_on_handle=measured,
+    )
+    neighbor_count = effort_error.neighbor_count
+    kinematic = PoseObservations(
+        parent_T_child_stack=stack[neighbor_count : len(stack) - neighbor_count]
     )
 
-    kinematic_hinge_probability = hinge_against_slide_probability(
-        observations=gripper,
-        noise=kinematic_noise,
-        model_error=ModelError.none(),
-        error_correlation=source.kinematic_correlation,
+    seen_kinematically = door_against_a_slide(
+        observations=kinematic, weighing=corrected
     )
-    corrected_hinge_probability = hinge_against_slide_probability(
-        observations=corrected.observations,
-        noise=corrected.noise,
-        model_error=corrected.model_error,
-        error_correlation=corrected.error_correlation,
+    seen_corrected = door_against_a_slide(
+        observations=corrected.observations, weighing=corrected
     )
 
-    assert kinematic_hinge_probability < 0.01
-    assert corrected_hinge_probability > 0.75
+    assert seen_kinematically.probabilities[0] < 0.01
+    assert seen_corrected.probabilities[0] > 0.75
+    line = seen_corrected.hypotheses[0].fit.axis_line_estimate(
+        error_correlation=corrected.error_correlation
+    )
+    belief = door_hinge()
+    assert (
+        angle_between(first=line.direction, second=np.array([0.0, 0.0, 1.0]))
+        < belief.direction_standard_deviation
+    )
+    assert np.linalg.norm(line.point[:2]) < belief.line_standard_deviation
 
 
 # %% Calibration
