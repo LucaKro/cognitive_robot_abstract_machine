@@ -5,7 +5,7 @@ Tests of the robust least squares refinement of a motion along a screw axis.
 from __future__ import annotations
 
 # %% Imports
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pytest
@@ -18,6 +18,7 @@ from semantic_digital_twin.articulation_estimation.observations import (
     PoseObservations,
 )
 from semantic_digital_twin.articulation_estimation.refinement import (
+    LinearizedPoseErrors,
     ScrewMotionRefinement,
     SoftL1Loss,
 )
@@ -82,6 +83,107 @@ def loss_of_tracker_errors() -> SoftL1Loss:
     return SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold)
 
 
+@dataclass(kw_only=True)
+class CentralDifferences:
+    """
+    The derivatives of a motion's errors taken by central differences.
+    """
+
+    reference_pose: np.ndarray
+    """
+    By the twist of the pose at position zero, shape (n, 6, 6).
+    """
+
+    screw_axis: np.ndarray
+    """
+    By the screw axis entries, shape (n, 6, 6).
+    """
+
+    positions: np.ndarray
+    """
+    By each observation's own position, shape (n, 6).
+    """
+
+    @classmethod
+    def from_parameters(
+        cls,
+        *,
+        parameters: ScrewMotionParameters,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        step: float = 1e-6,
+    ) -> CentralDifferences:
+        """
+        :return: The central differences of the errors of ``parameters`` with ``noise``.
+        """
+        no_twist = np.zeros(6)
+        no_positions = np.zeros(len(parameters.positions))
+
+        def derivative(
+            *,
+            reference_pose_twist: np.ndarray,
+            position_changes: np.ndarray,
+            screw_axis_change: np.ndarray,
+        ) -> np.ndarray:
+            """
+            :return: The central difference of the errors along the change, per unit.
+            """
+            errors = [
+                moved(
+                    parameters=parameters,
+                    reference_pose_twist=sign * reference_pose_twist,
+                    position_changes=sign * position_changes,
+                    screw_axis_change=sign * screw_axis_change,
+                ).standardized_errors(observations=observations, noise=noise)
+                for sign in (1.0, -1.0)
+            ]
+            return (errors[0] - errors[1]) / (2 * step)
+
+        return cls(
+            reference_pose=np.stack(
+                [
+                    derivative(
+                        reference_pose_twist=step * unit,
+                        position_changes=no_positions,
+                        screw_axis_change=no_twist,
+                    )
+                    for unit in np.eye(6)
+                ],
+                axis=-1,
+            ),
+            screw_axis=np.stack(
+                [
+                    derivative(
+                        reference_pose_twist=no_twist,
+                        position_changes=no_positions,
+                        screw_axis_change=step * unit,
+                    )
+                    for unit in np.eye(6)
+                ],
+                axis=-1,
+            ),
+            positions=derivative(
+                reference_pose_twist=no_twist,
+                position_changes=np.full(len(parameters.positions), step),
+                screw_axis_change=no_twist,
+            ),
+        )
+
+    def assert_match(self, *, linearized: LinearizedPoseErrors) -> None:
+        """
+        Asserts that ``linearized`` holds these derivatives, to a millionth of its
+        largest.
+        """
+        tolerance = 1e-6 * np.max(np.abs(linearized.shared_jacobians))
+        assert_allclose(
+            linearized.reference_pose_jacobians, self.reference_pose, atol=tolerance
+        )
+        assert_allclose(
+            linearized.screw_axis_jacobians, self.screw_axis, atol=tolerance
+        )
+        assert_allclose(linearized.position_jacobians, self.positions, atol=tolerance)
+
+
 # %% The loss
 def test_soft_l1_loss_derivatives_match_central_differences():
     """
@@ -118,62 +220,42 @@ def test_linearized_errors_match_central_differences(
     linearized = parameters.linearized_errors(
         observations=observations, noise=tracker_noise, loss=loss_of_tracker_errors()
     )
-    step = 1e-6
-    no_twist = np.zeros(6)
-    no_positions = np.zeros(len(parameters.positions))
+    CentralDifferences.from_parameters(
+        parameters=parameters, observations=observations, noise=tracker_noise
+    ).assert_match(linearized=linearized)
 
-    def derivative(
-        *,
-        reference_pose_twist: np.ndarray,
-        position_changes: np.ndarray,
-        screw_axis_change: np.ndarray,
-    ) -> np.ndarray:
-        """
-        :return: The central difference of the errors along the change, per unit.
-        """
-        errors = [
-            moved(
-                parameters=parameters,
-                reference_pose_twist=sign * reference_pose_twist,
-                position_changes=sign * position_changes,
-                screw_axis_change=sign * screw_axis_change,
-            ).standardized_errors(observations=observations, noise=tracker_noise)
-            for sign in (1.0, -1.0)
-        ]
-        return (errors[0] - errors[1]) / (2 * step)
 
-    reference_pose = np.stack(
-        [
-            derivative(
-                reference_pose_twist=step * unit,
-                position_changes=no_positions,
-                screw_axis_change=no_twist,
-            )
-            for unit in np.eye(6)
-        ],
-        axis=-1,
+@pytest.mark.parametrize(
+    "orientation_standard_deviations",
+    [
+        np.array([np.inf, 0.003, 0.008]),
+        np.array([0.003, 0.008, np.inf]),
+        np.array([np.inf, np.inf, np.inf]),
+    ],
+    ids=["free x", "free z", "all free"],
+)
+@pytest.mark.parametrize("motion_name", list(screw_motions()))
+def test_linearized_errors_with_unobserved_axes_match_central_differences(
+    motion_name: str,
+    orientation_standard_deviations: np.ndarray,
+    tracker_noise: ObservationNoise,
+):
+    """
+    With an axis or all three unobserved and the others weighed unequally, the
+    derivatives of the tilt's sine and of the positions agree with central differences.
+    """
+    observations = screw_motions()[motion_name].observe(noise=tracker_noise, seed=1)
+    noise = ObservationNoise(
+        position_standard_deviation=0.001,
+        orientation_standard_deviations=orientation_standard_deviations,
     )
-    screw_axis = np.stack(
-        [
-            derivative(
-                reference_pose_twist=no_twist,
-                position_changes=no_positions,
-                screw_axis_change=step * unit,
-            )
-            for unit in np.eye(6)
-        ],
-        axis=-1,
+    parameters = perturbed_guess(observations=observations, noise=noise)
+    linearized = parameters.linearized_errors(
+        observations=observations, noise=noise, loss=loss_of_tracker_errors()
     )
-    positions = derivative(
-        reference_pose_twist=no_twist,
-        position_changes=np.full(len(parameters.positions), step),
-        screw_axis_change=no_twist,
-    )
-
-    tolerance = 1e-6 * np.max(np.abs(linearized.shared_jacobians))
-    assert_allclose(linearized.reference_pose_jacobians, reference_pose, atol=tolerance)
-    assert_allclose(linearized.screw_axis_jacobians, screw_axis, atol=tolerance)
-    assert_allclose(linearized.position_jacobians, positions, atol=tolerance)
+    CentralDifferences.from_parameters(
+        parameters=parameters, observations=observations, noise=noise
+    ).assert_match(linearized=linearized)
 
 
 def test_normal_equations_sum_the_weighted_derivatives(tracker_noise: ObservationNoise):

@@ -270,10 +270,12 @@ def write_free_axis_orientation_errors(
     out: npt.NDArray[np.float64],
 ) -> None:
     """
-    Writes the orientation errors of the rotation ``relative`` from a predicted to an
-    observed orientation, shape (3, 3), into ``out``, shape (3,), while the orientation
-    about ``free_axis`` is unobserved: zero about that axis and, about each other axis,
-    how far the free axis tilts about it, divided by its standard deviation.
+    Writes the errors of the rotation ``relative``, shape (3, 3), from a predicted to an
+    observed orientation into ``out``, shape (3,): zero about the unobserved ``free_axis``
+    and, about each other axis, the sine of the free axis's tilt over its deviation.
+
+    .. warning:: The sine grows with the tilt only up to a quarter turn: a free axis
+        tilted further has smaller errors, and one turned over has none.
     """
     second = (free_axis + 1) % 3
     third = (free_axis + 2) % 3
