@@ -23,7 +23,9 @@ from semantic_digital_twin.articulation_estimation.deflection import (
 )
 from semantic_digital_twin.articulation_estimation.exceptions import (
     InvalidComplianceError,
+    InvalidNeighborCountError,
     MismatchedWrenchCountError,
+    TooFewObservationsError,
 )
 from semantic_digital_twin.articulation_estimation.hypotheses import (
     ScrewMotionHypotheses,
@@ -358,8 +360,13 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
         played[:, :3, 3] += random_numbers.uniform(-grasp.play, grasp.play, size=3)
         measured = GraspWrenches(
             forces=wrenches.forces
-            + random_numbers.normal(scale=0.5, size=3)
-            + random_numbers.normal(scale=2.0, size=wrenches.forces.shape),
+            + random_numbers.normal(
+                scale=effort_error.force_bias_standard_deviation, size=3
+            )
+            + random_numbers.normal(
+                scale=effort_error.force_noise_standard_deviation,
+                size=wrenches.forces.shape,
+            ),
             torques=wrenches.torques,
         )
         corrected = source.handle_observations(
@@ -527,3 +534,48 @@ def test_a_wrench_per_pose_is_required():
             ),
             wrenches=GraspWrenches(forces=np.zeros((9, 3)), torques=np.zeros((9, 3))),
         )
+
+
+def test_a_negative_neighbor_count_raises():
+    with pytest.raises(InvalidNeighborCountError):
+        EffortError(
+            force_noise_standard_deviation=0.0,
+            torque_noise_standard_deviation=0.0,
+            force_bias_standard_deviation=0.0,
+            torque_bias_standard_deviation=0.0,
+            neighbor_count=-1,
+        )
+
+
+@pytest.mark.parametrize("missing_count", [1, 8])
+def test_too_few_poses_to_average_the_wrenches_over_raise(missing_count: int):
+    """
+    Averaging drops the first and last :attr:`EffortError.neighbor_count` poses, so a
+    run needs that many more poses than an estimate does.
+    """
+    effort_error = EffortError(
+        force_noise_standard_deviation=0.0,
+        torque_noise_standard_deviation=0.0,
+        force_bias_standard_deviation=0.0,
+        torque_bias_standard_deviation=0.0,
+        neighbor_count=4,
+    )
+    required_observation_count = (
+        2 * effort_error.neighbor_count + PoseObservations.required_observation_count
+    )
+    count = required_observation_count - missing_count
+    with pytest.raises(TooFewObservationsError) as raised:
+        correction(
+            grasp=compliance(),
+            effort_error=effort_error,
+            kinematic_noise=exact_kinematics(),
+        ).handle_observations(
+            gripper_poses=PoseObservations(
+                parent_T_child_stack=drawer_handle_poses(count=count)
+            ),
+            wrenches=GraspWrenches(
+                forces=np.zeros((count, 3)), torques=np.zeros((count, 3))
+            ),
+        )
+    assert raised.value.observation_count == count
+    assert raised.value.required_observation_count == required_observation_count

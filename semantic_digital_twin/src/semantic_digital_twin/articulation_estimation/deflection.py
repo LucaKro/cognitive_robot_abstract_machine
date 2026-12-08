@@ -15,7 +15,9 @@ from scipy.spatial.transform import Rotation
 
 from semantic_digital_twin.articulation_estimation.exceptions import (
     InvalidComplianceError,
+    InvalidNeighborCountError,
     MismatchedWrenchCountError,
+    TooFewObservationsError,
 )
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
@@ -134,6 +136,13 @@ class EffortError:
     wrench that corrects it.
     """
 
+    def __post_init__(self) -> None:
+        """
+        :raises InvalidNeighborCountError: if :attr:`neighbor_count` is negative.
+        """
+        if self.neighbor_count < 0:
+            raise InvalidNeighborCountError(neighbor_count=self.neighbor_count)
+
     @property
     def filter_length(self) -> int:
         """
@@ -215,6 +224,8 @@ class DeflectionCorrection:
             over the :attr:`EffortError.filter_length` estimates centered on it, and the
             errors they carry.
         :raises MismatchedWrenchCountError: unless there is one wrench per pose.
+        :raises TooFewObservationsError: if fewer than
+            :attr:`PoseObservations.required_observation_count` poses would be left.
         """
         stack = gripper_poses.parent_T_child_stack
         if not len(wrenches.forces) == len(wrenches.torques) == len(stack):
@@ -222,6 +233,16 @@ class DeflectionCorrection:
                 pose_count=len(stack),
                 force_count=len(wrenches.forces),
                 torque_count=len(wrenches.torques),
+            )
+        required_observation_count = (
+            self.effort_error.filter_length
+            - 1
+            + PoseObservations.required_observation_count
+        )
+        if len(stack) < required_observation_count:
+            raise TooFewObservationsError(
+                observation_count=len(stack),
+                required_observation_count=required_observation_count,
             )
         window = np.full(self.effort_error.filter_length, 1.0)
         window /= len(window)

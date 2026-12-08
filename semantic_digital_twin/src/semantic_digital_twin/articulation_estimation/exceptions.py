@@ -133,6 +133,28 @@ class InvalidComplianceError(UsageError):
 
 
 @dataclass(kw_only=True)
+class InvalidNeighborCountError(UsageError):
+    """
+    Raised when the wrench that corrects an observation is to be averaged over a
+    negative number of estimates on each side of it.
+    """
+
+    neighbor_count: int
+    """
+    The number of estimates on each side given.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.neighbor_count} estimate(s) on each side of an observation cannot "
+            f"be averaged."
+        )
+
+    def suggest_correction(self) -> str:
+        return "give zero or more estimates on each side of an observation."
+
+
+@dataclass(kw_only=True)
 class MismatchedWrenchCountError(UsageError):
     """
     Raised when the wrenches estimated at a grasp do not come one per observed pose.
