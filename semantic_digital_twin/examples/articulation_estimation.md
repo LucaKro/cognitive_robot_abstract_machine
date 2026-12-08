@@ -571,6 +571,28 @@ assert door_hypotheses.most_likely.prior is vague_hinge
 assert np.isclose(door_hypotheses.probabilities.sum(), 1.0)
 ```
 
+A part no twin describes has no located belief. `ArticulationPrior.from_kind` states only the kind of
+motion: its direction is equally likely on the half sphere and, if the part turns, its line lies within
+`line_standard_deviation` (2 m by default) of the handle. A direction that free has the density of a
+belief one radian wide, so its evidence compares with that of located beliefs. Such a hypothesis starts
+from the axis that best explains the first observations alone. `ScrewMotionHypotheses.from_free_axes`
+weighs a free hinge against a free slide at even odds:
+
+```{code-cell} ipython3
+free_hypotheses = ScrewMotionHypotheses.from_free_axes(
+    noise=tracker_noise,
+    model_error=ModelError.none(),
+    error_correlation=EstimatedErrorCorrelation(),
+)
+free_hypotheses.update(observations=PoseObservations(parent_T_child_stack=door_poses))
+print(f"the free hinge has probability {free_hypotheses.probabilities[0]:.3f}")
+```
+
+```{code-cell} ipython3
+:tags: [remove-cell]
+assert free_hypotheses.most_likely.prior.is_revolute
+```
+
 ## How the fit works
 
 The fit explains the observed poses $P_i$ by a pose $P_0$ of the child at position zero, a screw axis

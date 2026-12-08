@@ -604,7 +604,9 @@ def prior_residuals(
     Writes the five residuals of the screw axis against a prior over their standard
     deviations (see :class:`ArticulationPrior`): if it turns, the direction and line
     along ``tangent_basis`` and the pitch less ``pitch``; else the direction the child
-    point moves in and the rotation per meter.
+    point moves in and the rotation per meter. With an infinite direction standard
+    deviation the direction residuals are zero and a turning axis's line is measured
+    from ``child_point``, perpendicular to the axis.
     """
     rotation = screw_axis[:3]
     translation = screw_axis[3:]
@@ -615,6 +617,20 @@ def prior_residuals(
         line_point = closest_to_origin + axis_direction * (
             axis_direction @ (child_point - closest_to_origin)
         )
+        out[4] = (
+            (rotation @ translation) / squared_norm - pitch
+        ) / standard_deviations[2]
+        if np.isinf(standard_deviations[0]):
+            helper = np.zeros(3)
+            helper[np.argmin(np.abs(axis_direction))] = 1.0
+            first = np.cross(axis_direction, helper)
+            first /= np.sqrt(first @ first)
+            second = np.cross(axis_direction, first)
+            out[0] = 0.0
+            out[1] = 0.0
+            out[2] = (first @ (line_point - child_point)) / standard_deviations[1]
+            out[3] = (second @ (line_point - child_point)) / standard_deviations[1]
+            return
         sign = 1.0 if axis_direction @ direction >= 0 else -1.0
         prior_line_point = point + direction * ((child_point - point) @ direction)
         line_offset = line_point - prior_line_point
@@ -625,9 +641,6 @@ def prior_residuals(
             out[2 + index] = (tangent_basis[index] @ line_offset) / standard_deviations[
                 1
             ]
-        out[4] = (
-            (rotation @ translation) / squared_norm - pitch
-        ) / standard_deviations[2]
         return
     velocity = translation + np.cross(rotation, child_point)
     speed = np.sqrt(velocity @ velocity)

@@ -7,12 +7,13 @@ count against the observations.
 from __future__ import annotations
 
 # %% Imports
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 import numpy as np
 import numpy.typing as npt
-from krrood_spatial_math.spatial_types import ScrewAxis
+from krrood_spatial_math.spatial_types import ScrewAxis, Vector3Dimensional
+from typing_extensions import Self
 
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
 from semantic_digital_twin.exceptions import UnnormalizedScrewAxisError
@@ -37,13 +38,16 @@ class ArticulationPrior:
     direction_standard_deviation: float
     """
     The spread of the direction the child turns about or, if it does not turn, slides
-    along, in rad.
+    along, in rad; infinite for a belief in the kind of motion alone, whose direction is
+    equally likely on the half sphere.
     """
 
     line_standard_deviation: float
     """
     The spread of the line the child turns about, perpendicular to it, in m; unused if
     it does not turn.
+
+    With a free direction, the spread of the line around the child's point.
     """
 
     pitch_standard_deviation: float
@@ -72,6 +76,66 @@ class ArticulationPrior:
         """
         if not self.screw_axis.is_normalized:
             raise UnnormalizedScrewAxisError(screw_axis=self.screw_axis)
+
+    @classmethod
+    def from_kind(
+        cls,
+        *,
+        turns: bool,
+        line_standard_deviation: float = 2.0,
+        pitch_standard_deviation: float = 0.001,
+        rotation_rate_standard_deviation: float = 0.02,
+    ) -> Self:
+        """
+        :param turns: Whether the child is believed to turn without advancing, rather
+            than to slide.
+        :return: A belief in that kind of motion with a free direction and, if the child
+            turns, a line within ``line_standard_deviation`` of the child's point.
+        """
+        return cls(
+            screw_axis=ScrewAxis(
+                rotation_per_unit_position=Vector3Dimensional(0.0, 0.0, float(turns)),
+                translation_per_unit_position=Vector3Dimensional(
+                    0.0, 0.0, float(not turns)
+                ),
+            ),
+            direction_standard_deviation=np.inf,
+            line_standard_deviation=line_standard_deviation,
+            pitch_standard_deviation=pitch_standard_deviation,
+            rotation_rate_standard_deviation=rotation_rate_standard_deviation,
+        )
+
+    @property
+    def has_free_direction(self) -> bool:
+        """
+        Whether the belief states only the kind of motion, not its direction.
+        """
+        return bool(np.isinf(self.direction_standard_deviation))
+
+    def nearest_axis_of_its_kind(
+        self,
+        *,
+        screw_axis_entries: npt.NDArray[np.float64],
+        child_point: npt.NDArray[np.float64],
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param screw_axis_entries: A screw axis, its rotation then its translation.
+        :param child_point: The child's position.
+        :return: The normalized axis of the believed kind closest to it: without its
+            advance along the line if the child turns, else the motion of the child's
+            point alone.
+        """
+        rotation, translation = screw_axis_entries[:3], screw_axis_entries[3:]
+        if self.is_revolute:
+            squared_rate = rotation @ rotation
+            return np.concatenate(
+                [
+                    rotation,
+                    translation - rotation * (rotation @ translation) / squared_rate,
+                ]
+            ) / np.sqrt(squared_rate)
+        velocity = translation + np.cross(rotation, child_point)
+        return np.concatenate([np.zeros(3), velocity]) / np.linalg.norm(velocity)
 
     @cached_property
     def screw_axis_entries(self) -> npt.NDArray[np.float64]:
@@ -195,8 +259,33 @@ class ArticulationPrior:
             residuals,
             jacobian,
         )
+        if not self.has_free_direction:
+            return LinearizedPriorResiduals(
+                residuals=residuals, jacobian=jacobian, robust_scale=self.robust_scale
+            )
+        nearest = self.nearest_axis_of_its_kind(
+            screw_axis_entries=screw_axis_entries, child_point=child_point
+        )
+        agreeing = replace(
+            self,
+            screw_axis=ScrewAxis(
+                rotation_per_unit_position=Vector3Dimensional(*nearest[:3]),
+                translation_per_unit_position=Vector3Dimensional(*nearest[3:]),
+            ),
+            direction_standard_deviation=1.0,
+        )
         return LinearizedPriorResiduals(
-            residuals=residuals, jacobian=jacobian, robust_scale=self.robust_scale
+            residuals=residuals,
+            jacobian=jacobian,
+            robust_scale=self.robust_scale,
+            normalization_jacobian=np.vstack(
+                [
+                    agreeing.linearized_residuals(
+                        screw_axis_entries=screw_axis_entries, child_point=child_point
+                    ).jacobian[:2],
+                    jacobian[2:],
+                ]
+            ),
         )
 
 
@@ -221,6 +310,14 @@ class LinearizedPriorResiduals:
     robust_scale: float
     """
     The prior's :attr:`ArticulationPrior.robust_scale`.
+    """
+
+    normalization_jacobian: npt.NDArray[np.float64] | None = None
+    """
+    The derivatives :attr:`log_normalization` counts, shape (5, 6), if they differ from
+    :attr:`jacobian`: for a free direction, those of a belief one radian wide that
+    agrees with the axis's direction, as a direction equally likely on the half sphere
+    has that density.
     """
 
     @property
@@ -252,4 +349,9 @@ class LinearizedPriorResiduals:
         that change a residual: the log of the factor that turns the residuals' density
         into the density of the axis.
         """
-        return float(np.sum(np.log(np.linalg.svd(self.jacobian, compute_uv=False))))
+        jacobian = (
+            self.jacobian
+            if self.normalization_jacobian is None
+            else self.normalization_jacobian
+        )
+        return float(np.sum(np.log(np.linalg.svd(jacobian, compute_uv=False))))

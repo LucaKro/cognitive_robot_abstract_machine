@@ -227,7 +227,7 @@ class ScrewMotionHypothesis:
             start = ScrewMotionParameters.from_screw_axis(
                 observations=used,
                 noise=self.noise,
-                screw_axis_entries=self.prior.screw_axis_entries,
+                screw_axis_entries=self.starting_screw_axis_entries(observations=used),
             )
             errors_for_weight = start
             observations_for_weight = used
@@ -269,6 +269,24 @@ class ScrewMotionHypothesis:
             return
         self.log_evidence = curvature.log_evidence
         self.screw_axis_covariance_matrix = curvature.covariance_matrix[6:, 6:]
+
+    def starting_screw_axis_entries(
+        self, *, observations: PoseObservations
+    ) -> npt.NDArray[np.float64]:
+        """
+        :return: The screw axis the first :meth:`update` starts from: the belief's own
+            or, if its direction is free, the axis of its kind nearest to the one that
+            best explains ``observations`` alone.
+        """
+        if not self.prior.has_free_direction:
+            return self.prior.screw_axis_entries
+        best_guess = ScrewMotionParameters.initial_guesses(
+            observations=observations, noise=self.noise, count=1
+        )[0]
+        return self.prior.nearest_axis_of_its_kind(
+            screw_axis_entries=best_guess.screw_axis_entries,
+            child_point=observations.parent_T_child_stack[0, :3, 3],
+        )
 
     def posterior_curvature(self, *, prior_weight: float) -> PosteriorCurvature:
         """
@@ -378,6 +396,35 @@ class ScrewMotionHypotheses:
                         for alternative in alternatives
                     ),
                 ]
+            ]
+        )
+
+    @classmethod
+    def from_free_axes(
+        cls,
+        *,
+        noise: ObservationNoise,
+        model_error: ModelError,
+        error_correlation: ErrorCorrelation,
+    ) -> Self:
+        """
+        :param noise: The noise the sensor adds to each observation.
+        :param model_error: How far the joint strays from any screw motion.
+        :param error_correlation: How the errors of consecutive observations are
+            correlated.
+        :return: A hinge and a slide of free direction at even odds, for a part no
+            semantic digital twin describes.
+        """
+        return cls(
+            hypotheses=[
+                ScrewMotionHypothesis(
+                    prior=ArticulationPrior.from_kind(turns=turns),
+                    prior_probability=0.5,
+                    noise=noise,
+                    model_error=model_error,
+                    error_correlation=error_correlation,
+                )
+                for turns in (True, False)
             ]
         )
 
