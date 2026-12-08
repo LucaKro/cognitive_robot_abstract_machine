@@ -10,7 +10,7 @@ from __future__ import annotations
 
 # %% Imports
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import numpy.typing as npt
@@ -167,6 +167,8 @@ class ModelError:
         :return: The noise :math:`\sigma` with :math:`\sigma^2 \tau = \sigma_n^2 \tau +
             \sigma_m^2 \tau_m` for this error's correlation time :math:`\tau_m` at
             ``stride``: the variance of the errors' long-run mean, tempered the same way.
+            Each orientation axis adds on its own, and one the sensor does not observe
+            stays unobserved.
         """
         ratio = (
             self.error_correlation.thinned(stride=stride).correlation_observations
@@ -180,12 +182,10 @@ class ModelError:
                     * self.standard_deviations.position_standard_deviation,
                 )
             ),
-            orientation_standard_deviation=float(
-                np.hypot(
-                    noise.orientation_standard_deviation,
-                    np.sqrt(ratio)
-                    * self.standard_deviations.orientation_standard_deviation,
-                )
+            orientation_standard_deviations=np.hypot(
+                noise.orientation_standard_deviations,
+                np.sqrt(ratio)
+                * self.standard_deviations.orientation_standard_deviations,
             ),
         )
 
@@ -195,7 +195,7 @@ class ModelError:
         :return: No error: a joint that moves exactly along a screw axis.
         """
         return cls(
-            standard_deviations=ObservationNoise(
+            standard_deviations=ObservationNoise.isotropic(
                 position_standard_deviation=0.0, orientation_standard_deviation=0.0
             ),
             error_correlation=KnownErrorCorrelation(
@@ -235,21 +235,34 @@ class SharedParameterCovariance:
     can move without changing any prediction.
     """
 
+    unobserved_rotation_twists: npt.NDArray[np.float64] = field(
+        default_factory=lambda: np.zeros((0, 6))
+    )
+    """
+    The twists of the pose at position zero about the axes of the child whose
+    orientation is not observed, shape (k, 6), see
+    :meth:`ObservationNoise.unobserved_rotation_twists`.
+    """
+
     @property
     def unobservable_directions(self) -> npt.NDArray[np.float64]:
         """
-        An orthonormal basis, shape (12, 2), of the two changes of the shared numbers that
+        An orthonormal basis, shape (12, 2 + k), of the changes of the shared numbers that
         change no prediction once the positions follow: moving the pose at position zero
-        along the screw axis while shifting every position back, and scaling the screw
-        axis while dividing the positions by the same factor.
+        along the screw axis while shifting every position back, scaling the screw axis
+        while dividing the positions by the same factor, and each of the
+        :attr:`unobserved_rotation_twists`.
         """
         zero = np.zeros(6)
-        directions = np.stack(
+        directions = np.column_stack(
             [
                 np.concatenate([self.screw_axis_entries, zero]),
                 np.concatenate([zero, self.screw_axis_entries]),
-            ],
-            axis=1,
+                *(
+                    np.concatenate([twist, zero])
+                    for twist in self.unobserved_rotation_twists
+                ),
+            ]
         )
         return np.linalg.qr(directions)[0]
 

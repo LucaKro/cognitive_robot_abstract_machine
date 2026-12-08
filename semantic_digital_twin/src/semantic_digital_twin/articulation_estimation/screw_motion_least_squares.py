@@ -248,21 +248,110 @@ def correlation_time(errors: npt.NDArray[np.float64]) -> float:
 
 # %% Predicted poses and their errors
 @njit(cache=True)
+def free_orientation_axis(orientation_deviations: npt.NDArray[np.float64]) -> int:
+    """
+    :return: The axis of the child's frame whose orientation standard deviation is
+        infinite, or -1 unless exactly one is.
+    """
+    free_axis = -1
+    for axis in range(3):
+        if np.isinf(orientation_deviations[axis]):
+            if free_axis >= 0:
+                return -1
+            free_axis = axis
+    return free_axis
+
+
+@njit(cache=True)
+def write_free_axis_orientation_errors(
+    relative: npt.NDArray[np.float64],
+    orientation_deviations: npt.NDArray[np.float64],
+    free_axis: int,
+    out: npt.NDArray[np.float64],
+) -> None:
+    """
+    Writes the errors of the rotation ``relative``, shape (3, 3), from a predicted to an
+    observed orientation into ``out``, shape (3,): zero about the unobserved ``free_axis``
+    and, about each other axis, the sine of the free axis's tilt over its deviation.
+
+    .. warning:: The sine grows with the tilt only up to a quarter turn: a free axis
+        tilted further has smaller errors, and one turned over has none.
+    """
+    second = (free_axis + 1) % 3
+    third = (free_axis + 2) % 3
+    out[free_axis] = 0.0
+    out[second] = -relative[third, free_axis] / orientation_deviations[second]
+    out[third] = relative[second, free_axis] / orientation_deviations[third]
+
+
+@njit(cache=True)
+def free_axis_orientation_errors(
+    relative_stack: npt.NDArray[np.float64],
+    orientation_deviations: npt.NDArray[np.float64],
+    free_axis: int,
+) -> npt.NDArray[np.float64]:
+    """
+    :return: The errors of :func:`write_free_axis_orientation_errors` for each rotation
+        of ``relative_stack``, shape (n, 3, 3), stacked to shape (n, 3).
+    """
+    errors = np.empty((relative_stack.shape[0], 3))
+    for index in range(relative_stack.shape[0]):
+        write_free_axis_orientation_errors(
+            relative_stack[index], orientation_deviations, free_axis, errors[index]
+        )
+    return errors
+
+
+@njit(cache=True)
+def write_free_axis_orientation_jacobian(
+    relative: npt.NDArray[np.float64],
+    predicted: npt.NDArray[np.float64],
+    orientation_deviations: npt.NDArray[np.float64],
+    free_axis: int,
+    out: npt.NDArray[np.float64],
+) -> None:
+    """
+    Writes the derivative of :func:`write_free_axis_orientation_errors` by the rotation
+    of a twist of the predicted pose ``predicted``, shape (4, 4), in the parent frame
+    into ``out``, shape (3, 3).
+    """
+    tilted = np.empty(3)
+    for axis in range(3):
+        tilted[axis] = relative[axis, free_axis]
+    tilted_skew = np.empty((3, 3))
+    skew_symmetric_matrix(tilted, tilted_skew)
+    second = (free_axis + 1) % 3
+    third = (free_axis + 2) % 3
+    for column in range(3):
+        second_total = 0.0
+        third_total = 0.0
+        for inner in range(3):
+            second_total += tilted_skew[second, inner] * predicted[column, inner]
+            third_total += tilted_skew[third, inner] * predicted[column, inner]
+        out[free_axis, column] = 0.0
+        out[second, column] = -third_total / orientation_deviations[second]
+        out[third, column] = second_total / orientation_deviations[third]
+
+
+@njit(cache=True)
 def predict_errors(
     observed: npt.NDArray[np.float64],
     reference: npt.NDArray[np.float64],
     positions: npt.NDArray[np.float64],
     screw_axis: npt.NDArray[np.float64],
     position_deviation: float,
-    orientation_deviation: float,
+    orientation_deviations: npt.NDArray[np.float64],
     errors: npt.NDArray[np.float64],
+    relative_rotations: npt.NDArray[np.float64],
     predicted: npt.NDArray[np.float64],
 ) -> None:
     """
-    Writes the predicted pose of each observation into ``predicted``, shape (n, 4, 4), and
-    its position and then orientation errors, in the predicted pose's frame and divided
-    by their standard deviations, into ``errors``, shape (n, 6).
+    Writes each observation's predicted pose into ``predicted``, shape (n, 4, 4), the
+    rotation from it to the observed pose into ``relative_rotations``, shape (n, 3, 3),
+    and the position and rotation vector errors over their standard deviations into
+    ``errors``, shape (n, 6), or :func:`write_free_axis_orientation_errors`'s.
     """
+    free_axis = free_orientation_axis(orientation_deviations)
     coordinates = np.empty(6)
     displacement = np.empty((4, 4))
     pose = np.empty((4, 4))
@@ -288,9 +377,17 @@ def predict_errors(
                 for inner in range(3):
                     total += pose[inner, row] * observed[index, inner, column]
                 relative[row, column] = total
+        relative_rotations[index] = relative
+        if free_axis >= 0:
+            write_free_axis_orientation_errors(
+                relative, orientation_deviations, free_axis, errors[index, 3:]
+            )
+            continue
         rotation_logarithm(relative, rotation_vector)
         for axis in range(3):
-            errors[index, 3 + axis] = rotation_vector[axis] / orientation_deviation
+            errors[index, 3 + axis] = (
+                rotation_vector[axis] / orientation_deviations[axis]
+            )
 
 
 # %% Derivatives and the Gauss-Newton equations
@@ -298,10 +395,11 @@ def predict_errors(
 def linearize(
     predicted: npt.NDArray[np.float64],
     errors: npt.NDArray[np.float64],
+    relative_rotations: npt.NDArray[np.float64],
     positions: npt.NDArray[np.float64],
     screw_axis: npt.NDArray[np.float64],
     position_deviation: float,
-    orientation_deviation: float,
+    orientation_deviations: npt.NDArray[np.float64],
     loss_scale: float,
     keep_jacobians: bool,
     shared_jacobians: npt.NDArray[np.float64],
@@ -313,10 +411,10 @@ def linearize(
     position_gradients: npt.NDArray[np.float64],
 ) -> None:
     """
-    Computes each observation's derivatives by the twelve shared numbers and by its
-    position (see :meth:`ScrewMotionParameters.linearized_errors`), adds them to the
-    Gauss-Newton equations of the summed soft-L1 loss (see :class:`NormalEquations`) and,
-    if ``keep_jacobians``, writes them into shapes (n, 6, 12) and (n, 6).
+    Computes the derivatives of each observation's errors from :func:`predict_errors`,
+    see :meth:`ScrewMotionParameters.linearized_errors`, adds them to the Gauss-Newton
+    equations of the summed soft-L1 loss, see :class:`NormalEquations`, and, if
+    ``keep_jacobians``, writes them into shapes (n, 6, 12) and (n, 6).
     """
     shared_hessian[:] = 0.0
     shared_gradient[:] = 0.0
@@ -342,6 +440,7 @@ def linearize(
     fourth_product = np.empty((3, 3))
     orientation_error = np.empty(3)
     vector = np.empty(3)
+    free_axis = free_orientation_axis(orientation_deviations)
     for index in range(predicted.shape[0]):
         position = positions[index]
         for entry in range(6):
@@ -362,38 +461,51 @@ def linearize(
                     -1.0 if row == column else 0.0
                 ) / position_deviation
                 twist_jacobian[3 + row, 3 + column] = 0.0
-        for axis in range(3):
-            orientation_error[axis] = errors[index, 3 + axis] * orientation_deviation
-        angle = np.sqrt(
-            orientation_error[0] ** 2
-            + orientation_error[1] ** 2
-            + orientation_error[2] ** 2
-        )
-        skew_symmetric_matrix(orientation_error, orientation_skew)
-        if angle < SeriesThreshold.SMALL_ANGLE.value:
-            quadratic = 1 / 12 + angle**2 / 720 + angle**4 / 30240
-        else:
-            quadratic = 1 / angle**2 - np.cos(angle / 2) / (
-                2 * angle * np.sin(angle / 2)
+        if free_axis >= 0:
+            write_free_axis_orientation_jacobian(
+                relative_rotations[index],
+                predicted[index],
+                orientation_deviations,
+                free_axis,
+                twist_jacobian[3:, :3],
             )
-        for row in range(3):
-            for column in range(3):
-                total = 0.0
-                for inner in range(3):
-                    total += (
-                        orientation_skew[row, inner] * orientation_skew[inner, column]
-                    )
-                inverse_left[row, column] = (
-                    (1.0 if row == column else 0.0)
-                    - orientation_skew[row, column] / 2
-                    + quadratic * total
+        else:
+            rotation_logarithm(relative_rotations[index], orientation_error)
+            angle = np.sqrt(
+                orientation_error[0] ** 2
+                + orientation_error[1] ** 2
+                + orientation_error[2] ** 2
+            )
+            skew_symmetric_matrix(orientation_error, orientation_skew)
+            if angle < SeriesThreshold.SMALL_ANGLE.value:
+                quadratic = 1 / 12 + angle**2 / 720 + angle**4 / 30240
+            else:
+                quadratic = 1 / angle**2 - np.cos(angle / 2) / (
+                    2 * angle * np.sin(angle / 2)
                 )
-        for row in range(3):
-            for column in range(3):
-                total = 0.0
-                for inner in range(3):
-                    total += inverse_left[row, inner] * predicted[index, column, inner]
-                twist_jacobian[3 + row, column] = -total / orientation_deviation
+            for row in range(3):
+                for column in range(3):
+                    total = 0.0
+                    for inner in range(3):
+                        total += (
+                            orientation_skew[row, inner]
+                            * orientation_skew[inner, column]
+                        )
+                    inverse_left[row, column] = (
+                        (1.0 if row == column else 0.0)
+                        - orientation_skew[row, column] / 2
+                        + quadratic * total
+                    )
+            for row in range(3):
+                for column in range(3):
+                    total = 0.0
+                    for inner in range(3):
+                        total += (
+                            inverse_left[row, inner] * predicted[index, column, inner]
+                        )
+                    twist_jacobian[3 + row, column] = (
+                        -total / orientation_deviations[row]
+                    )
         # adjoint of the displacement, which carries a twist of the reference pose
         for axis in range(3):
             vector[axis] = displacement[axis, 3]
@@ -794,7 +906,7 @@ def summed_cost(
     positions: npt.NDArray[np.float64],
     screw_axis: npt.NDArray[np.float64],
     position_deviation: float,
-    orientation_deviation: float,
+    orientation_deviations: npt.NDArray[np.float64],
     loss_scale: float,
     has_prior: bool,
     is_revolute: bool,
@@ -819,8 +931,9 @@ def summed_cost(
         positions,
         screw_axis,
         position_deviation,
-        orientation_deviation,
+        orientation_deviations,
         errors,
+        np.empty((observed.shape[0], 3, 3)),
         predicted,
     )
     cost = summed_soft_l1_cost(errors, loss_scale)
@@ -846,7 +959,8 @@ def refine(
     positions: npt.NDArray[np.float64],
     screw_axis: npt.NDArray[np.float64],
     position_deviation: float,
-    orientation_deviation: float,
+    orientation_deviations: npt.NDArray[np.float64],
+    gauge_deviations: npt.NDArray[np.float64],
     loss_scale: float,
     iteration_count: int,
     relative_cost_tolerance: float,
@@ -872,20 +986,20 @@ def refine(
     Levenberg-Marquardt on :func:`summed_cost`, each accepted step followed by
     :func:`fixed_gauge`. Stops after ``iteration_count`` steps, once a step lowers the
     cost by less than ``relative_cost_tolerance``, or once no damping up to
-    ``largest_damping`` lowers it.
+    ``largest_damping`` lowers it. ``gauge_deviations`` are the standard deviations of
+    the exponential coordinates the gauge scales the screw axis by.
 
     :return: The reference pose, the positions, the screw axis and the cost.
     """
     count = observed.shape[0]
-    standard_deviations = np.empty(6)
-    standard_deviations[:3] = orientation_deviation
-    standard_deviations[3:] = position_deviation
     reference, positions, screw_axis = fixed_gauge(
-        reference, positions.copy(), screw_axis.copy(), standard_deviations
+        reference, positions.copy(), screw_axis.copy(), gauge_deviations
     )
     errors = np.empty((count, 6))
+    relative_rotations = np.empty((count, 3, 3))
     predicted = np.empty((count, 4, 4))
     candidate_errors = np.empty((count, 6))
+    candidate_relative_rotations = np.empty((count, 3, 3))
     candidate_predicted = np.empty((count, 4, 4))
     predict_errors(
         observed,
@@ -893,8 +1007,9 @@ def refine(
         positions,
         screw_axis,
         position_deviation,
-        orientation_deviation,
+        orientation_deviations,
         errors,
+        relative_rotations,
         predicted,
     )
     cost = summed_soft_l1_cost(errors, loss_scale)
@@ -929,10 +1044,11 @@ def refine(
         linearize(
             predicted,
             errors,
+            relative_rotations,
             positions,
             screw_axis,
             position_deviation,
-            orientation_deviation,
+            orientation_deviations,
             loss_scale,
             False,
             unused_shared,
@@ -992,8 +1108,9 @@ def refine(
                 candidate_positions,
                 candidate_axis,
                 position_deviation,
-                orientation_deviation,
+                orientation_deviations,
                 candidate_errors,
+                candidate_relative_rotations,
                 candidate_predicted,
             )
             candidate_cost = summed_soft_l1_cost(candidate_errors, loss_scale)
@@ -1014,10 +1131,14 @@ def refine(
                     candidate_reference,
                     candidate_positions,
                     candidate_axis,
-                    standard_deviations,
+                    gauge_deviations,
                 )
                 # the gauge changes no prediction, so the candidate's errors stay valid
                 errors, candidate_errors = candidate_errors, errors
+                relative_rotations, candidate_relative_rotations = (
+                    candidate_relative_rotations,
+                    relative_rotations,
+                )
                 predicted, candidate_predicted = candidate_predicted, predicted
                 damping = max(damping / damping_decrease, smallest_damping)
                 converged = (

@@ -47,7 +47,7 @@ def tracker_noise() -> ObservationNoise:
     """
     The noise of a good motion tracker: a millimeter and a quarter of a degree.
     """
-    return ObservationNoise(
+    return ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
 
@@ -387,7 +387,7 @@ def test_every_hypothesis_of_a_set_weighs_the_observations_by_one_correlation_ti
         alternatives=[
             slide_along(direction=np.array([0.0, 1.0, 0.0]), direction_degrees=10.0)
         ],
-        noise=ObservationNoise(
+        noise=ObservationNoise.isotropic(
             position_standard_deviation=0.001, orientation_standard_deviation=0.05
         ),
         model_error=ModelError.none(),

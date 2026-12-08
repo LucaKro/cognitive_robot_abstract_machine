@@ -16,7 +16,9 @@ from krrood.patterns.classproperty import classproperty
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
 )
+from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
 from semantic_digital_twin.articulation_estimation.exceptions import (
+    InvalidStandardDeviationError,
     NotHomogeneousTransformationError,
     TooFewObservationsError,
 )
@@ -99,11 +101,13 @@ class PoseObservations:
 
 
 # %% Observation noise
-@dataclass(kw_only=True)
+@dataclass(kw_only=True, eq=False)
 class ObservationNoise:
     """
-    How far an observed pose may lie from the true one, as the standard deviations of
-    independent, normally distributed errors.
+    How far an observed pose may lie from the true one, as independent normal errors.
+
+    An infinite orientation standard deviation marks an axis whose orientation is not
+    observed, such as the axis a grasp turns freely about: one such axis, or all three.
     """
 
     position_standard_deviation: float
@@ -111,21 +115,113 @@ class ObservationNoise:
     The standard deviation of each coordinate of an observed position, in meters.
     """
 
-    orientation_standard_deviation: float
+    orientation_standard_deviations: npt.NDArray[np.float64]
     """
-    The standard deviation of each component of the rotation vector between an observed
-    orientation and the true one, in radians.
+    The standard deviation of each component of the rotation vector between the true
+    orientation and an observed one, in radians, along the x, y and z axes of the
+    child's frame, shape (3,).
     """
+
+    def __post_init__(self) -> None:
+        """
+        :raises InvalidStandardDeviationError: if a standard deviation is negative or
+            not a number, the position's is infinite, there are not three orientation
+            standard deviations, or exactly two of them are infinite.
+        """
+        self.orientation_standard_deviations = np.array(
+            self.orientation_standard_deviations, dtype=float
+        ).ravel()
+        deviations = np.append(
+            self.orientation_standard_deviations, self.position_standard_deviation
+        )
+        if (
+            len(self.orientation_standard_deviations) != 3
+            or not np.all(deviations >= 0.0)
+            or not np.isfinite(self.position_standard_deviation)
+            or np.sum(np.isinf(self.orientation_standard_deviations)) == 2
+        ):
+            raise InvalidStandardDeviationError(standard_deviations=deviations.tolist())
+
+    def __eq__(self, other: object) -> bool:
+        """
+        :return: Whether ``other`` is noise with the same standard deviations.
+        """
+        if not isinstance(other, ObservationNoise):
+            return NotImplemented
+        return self.position_standard_deviation == (
+            other.position_standard_deviation
+        ) and np.array_equal(
+            self.orientation_standard_deviations, other.orientation_standard_deviations
+        )
+
+    @classmethod
+    def isotropic(
+        cls,
+        *,
+        position_standard_deviation: float,
+        orientation_standard_deviation: float,
+    ) -> Self:
+        """
+        :param orientation_standard_deviation: The standard deviation of the
+            orientation about every axis.
+        :return: The noise with the same orientation standard deviation about each axis.
+        """
+        return cls(
+            position_standard_deviation=position_standard_deviation,
+            orientation_standard_deviations=np.full(3, orientation_standard_deviation),
+        )
+
+    @classproperty
+    def unobserved_orientation_scale(cls) -> float:
+        """
+        The standard deviation in radians an unobserved orientation counts as in
+        :attr:`exponential_coordinate_standard_deviations`.
+        """
+        return 1.0
+
+    @property
+    def observes_every_orientation_axis(self) -> bool:
+        """
+        Whether the orientation about each axis of the child's frame is observed.
+        """
+        return bool(np.all(np.isfinite(self.orientation_standard_deviations)))
+
+    def unobserved_rotation_twists(
+        self, *, parent_T_child: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param parent_T_child: A pose of the child, shape (4, 4).
+        :return: The twists in the parent frame that turn that pose about each axis of
+            the child whose orientation is not observed, through the child's origin,
+            shape (k, 6) with the rotation first.
+        """
+        directions = parent_T_child[:3, :3][
+            :, ~np.isfinite(self.orientation_standard_deviations)
+        ].T
+        return np.hstack(
+            [directions, np.cross(parent_T_child[:3, 3], directions)]
+        ).reshape(-1, 6)
 
     @property
     def exponential_coordinate_standard_deviations(self) -> npt.NDArray[np.float64]:
         """
         The standard deviations in the order of the exponential coordinates of a
-        displacement: three times that of the orientation, for the rotation vector,
-        then three times that of the position, for the translation.
+        displacement in the parent frame: three times the largest orientation standard
+        deviation, an unobserved one counting as :attr:`unobserved_orientation_scale`,
+        for the rotation vector, then three times that of the position.
         """
         return np.repeat(
-            [self.orientation_standard_deviation, self.position_standard_deviation], 3
+            [
+                np.max(
+                    np.where(
+                        np.isfinite(self.orientation_standard_deviations),
+                        self.orientation_standard_deviations,
+                        self.unobserved_orientation_scale,
+                    )
+                ),
+                self.position_standard_deviation,
+            ],
+            3,
         )
 
     def standardized_pose_errors(
@@ -139,17 +235,25 @@ class ObservationNoise:
         :param predicted_stack: The poses a model predicts for the same observations,
             stacked the same way.
         :return: The position and orientation errors of each observation, each divided
-            by its standard deviation, flattened to :math:`6 n` numbers.
+            by its standard deviation, flattened to :math:`6 n` numbers; the orientation
+            errors as :func:`~semantic_digital_twin.articulation_estimation.screw_motion_least_squares.predict_errors`
+            states them.
         """
         position_errors = observed_stack[:, :3, 3] - predicted_stack[:, :3, 3]
+        relative = Rotation.from_matrix(predicted_stack[:, :3, :3]).inv() * (
+            Rotation.from_matrix(observed_stack[:, :3, :3])
+        )
+        free_axis = screw_motion_least_squares.free_orientation_axis(
+            self.orientation_standard_deviations
+        )
         orientation_errors = (
-            Rotation.from_matrix(predicted_stack[:, :3, :3]).inv()
-            * Rotation.from_matrix(observed_stack[:, :3, :3])
-        ).as_rotvec()
+            relative.as_rotvec() / self.orientation_standard_deviations
+            if free_axis < 0
+            else screw_motion_least_squares.free_axis_orientation_errors(
+                relative.as_matrix(), self.orientation_standard_deviations, free_axis
+            )
+        )
         return np.concatenate(
-            [
-                position_errors / self.position_standard_deviation,
-                orientation_errors / self.orientation_standard_deviation,
-            ],
+            [position_errors / self.position_standard_deviation, orientation_errors],
             axis=1,
         ).ravel()
