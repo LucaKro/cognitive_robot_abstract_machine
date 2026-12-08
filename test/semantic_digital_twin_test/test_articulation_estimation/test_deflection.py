@@ -29,6 +29,7 @@ from semantic_digital_twin.articulation_estimation.exceptions import (
 )
 from semantic_digital_twin.articulation_estimation.hypotheses import (
     ScrewMotionHypotheses,
+    ScrewMotionHypothesis,
 )
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
@@ -405,6 +406,103 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
     assert np.median(correlation_times) == pytest.approx(
         corrected.error_correlation.correlation_observations, rel=0.2
     )
+
+
+@pytest.mark.parametrize("share", [0.1, 0.5, 1.0])
+def test_the_bias_offsets_the_mean_of_every_share_of_a_run_alike(share: float):
+    """
+    A hypothesis updated as the motion arrives states the spread of the mean error of
+    the poses it has seen so far as the runs show it, the wrench bias offsetting every
+    pose of a run alike however many have arrived.
+    """
+    grasp = compliance()
+    effort_error = EffortError(
+        force_noise_standard_deviation=2.0,
+        torque_noise_standard_deviation=0.0,
+        force_bias_standard_deviation=0.5,
+        torque_bias_standard_deviation=0.0,
+        neighbor_count=4,
+    )
+    kinematic_noise = ObservationNoise.isotropic(
+        position_standard_deviation=0.0005, orientation_standard_deviation=0.002
+    )
+    source = correction(
+        grasp=grasp, effort_error=effort_error, kinematic_noise=kinematic_noise
+    )
+    handle = drawer_handle_poses(count=400)
+    wrenches = smooth_wrenches(count=400, seed=3)
+    gripper = deflected_grippers(handle_poses=handle, wrenches=wrenches, grasp=grasp)
+    kept = handle[
+        effort_error.neighbor_count : len(handle) - effort_error.neighbor_count
+    ]
+    random_numbers = np.random.default_rng(7)
+    runs = []
+    for _ in range(200):
+        observed = gripper.parent_T_child_stack.copy()
+        observed[:, :3, 3] += random_numbers.normal(
+            scale=kinematic_noise.position_standard_deviation, size=(400, 3)
+        )
+        observed[:, :3, :3] = (
+            observed[:, :3, :3]
+            @ Rotation.from_rotvec(
+                random_numbers.normal(
+                    scale=kinematic_noise.orientation_standard_deviations,
+                    size=(400, 3),
+                )
+            ).as_matrix()
+        )
+        measured = GraspWrenches(
+            forces=wrenches.forces
+            + random_numbers.normal(
+                scale=effort_error.force_bias_standard_deviation, size=3
+            )
+            + random_numbers.normal(
+                scale=effort_error.force_noise_standard_deviation,
+                size=wrenches.forces.shape,
+            ),
+            torques=wrenches.torques,
+        )
+        runs.append(
+            source.handle_observations(
+                gripper_poses=PoseObservations(parent_T_child_stack=observed),
+                wrenches=measured,
+            )
+        )
+    first = runs[0]
+    hypothesis = ScrewMotionHypothesis(
+        prior=slide_along(direction=np.array([1.0, 0.0, 0.0]), direction_degrees=10.0),
+        prior_probability=1.0,
+        noise=first.noise,
+        model_error=first.model_error,
+        error_correlation=first.error_correlation,
+    )
+    count = len(kept)
+    for arrived in sorted(
+        {
+            max(int(fraction * count), 10)
+            for fraction in (0.1, 0.5, 1.0)
+            if fraction <= share
+        }
+    ):
+        hypothesis.update(
+            observations=PoseObservations(
+                parent_T_child_stack=first.observations.parent_T_child_stack[:arrived]
+            )
+        )
+    used = slice(0, arrived, hypothesis.used_stride)
+    used_count = len(range(arrived)[used])
+    run_means = [
+        np.mean(
+            run.observations.parent_T_child_stack[used, :3, 3] - kept[used, :3, 3],
+            axis=0,
+        )
+        for run in runs
+    ]
+
+    stated = hypothesis.used_noise.position_standard_deviation * np.sqrt(
+        hypothesis.correlation_time / used_count
+    )
+    assert np.std(np.concatenate(run_means)) == pytest.approx(stated, rel=0.15)
 
 
 # %% Play

@@ -410,6 +410,7 @@ def test_a_model_error_adds_its_variance_as_often_as_it_outlasts_the_noise():
         noise=noise,
         noise_correlation_time=noise_correlation.correlation_observations,
         stride=1,
+        used_count=500,
     )
     assert added.position_standard_deviation == pytest.approx(
         np.sqrt(0.001**2 + ratio * 0.002**2)
@@ -428,7 +429,7 @@ def test_no_model_error_leaves_the_noise():
     )
     assert (
         ModelError.none().noise_added_to(
-            noise=noise, noise_correlation_time=6.7, stride=3
+            noise=noise, noise_correlation_time=6.7, stride=3, used_count=40
         )
         == noise
     )

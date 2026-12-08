@@ -24,6 +24,7 @@ from semantic_digital_twin.articulation_estimation.observations import (
     PoseObservations,
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
+    ConstantErrorCorrelation,
     KnownErrorCorrelation,
     ModelError,
 )
@@ -266,7 +267,7 @@ class DeflectionCorrection:
             observations=PoseObservations(parent_T_child_stack=corrected),
             noise=self.noise,
             error_correlation=self.error_correlation,
-            model_error=self.bias_model_error(observation_count=len(corrected)),
+            model_error=self.model_error,
         )
 
     @property
@@ -314,13 +315,12 @@ class DeflectionCorrection:
             observation_rate=rate,
         )
 
-    def bias_model_error(self, *, observation_count: int) -> ModelError:
+    @property
+    def model_error(self) -> ModelError:
         """
-        :param observation_count: How many observations the run has.
-        :return: The deflection the wrench bias implies and the play, the same at every
-            observation of the run.
+        The deflection the wrench bias implies and the play: one offset every pose of a
+        run shares, however many have arrived.
         """
-        rate = self.kinematic_correlation.observation_rate
         return ModelError(
             standard_deviations=ObservationNoise(
                 position_standard_deviation=float(
@@ -336,9 +336,7 @@ class DeflectionCorrection:
                     )
                 ),
             ),
-            error_correlation=KnownErrorCorrelation(
-                correlation_seconds=observation_count / rate, observation_rate=rate
-            ),
+            error_correlation=ConstantErrorCorrelation(),
         )
 
     def torque_deflection(
