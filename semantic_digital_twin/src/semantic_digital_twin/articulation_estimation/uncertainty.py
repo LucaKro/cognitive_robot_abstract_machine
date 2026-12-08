@@ -81,6 +81,32 @@ class ErrorCorrelation(ABC):
 
 
 @dataclass(kw_only=True)
+class ModelErrorCorrelation(ABC):
+    """
+    How long the errors of a :class:`ModelError` stay correlated over a run.
+    """
+
+    @abstractmethod
+    def run_correlation_time(self, *, stride: int, used_count: int) -> float:
+        """
+        :param stride: The stride of the used observations.
+        :param used_count: How many observations of the run are used so far.
+        :return: The correlation time, at least one, in observations at ``stride``.
+        """
+
+
+@dataclass(kw_only=True)
+class ConstantErrorCorrelation(ModelErrorCorrelation):
+    """
+    Errors that stay the same for a whole run, such as an offset every pose shares: all
+    observations used so far carry about as much as one.
+    """
+
+    def run_correlation_time(self, *, stride: int, used_count: int) -> float:
+        return float(max(used_count, 1))
+
+
+@dataclass(kw_only=True)
 class EstimatedErrorCorrelation(ErrorCorrelation):
     r"""
     The correlation time :math:`\tau = (1 + \phi) / (1 - \phi)` were each error correlated
@@ -97,7 +123,7 @@ class EstimatedErrorCorrelation(ErrorCorrelation):
 
 
 @dataclass(kw_only=True)
-class KnownErrorCorrelation(ErrorCorrelation):
+class KnownErrorCorrelation(ErrorCorrelation, ModelErrorCorrelation):
     """
     The correlation of the sensor's noise, measured where nothing moves, and the rate at
     which the observations arrive.
@@ -127,6 +153,9 @@ class KnownErrorCorrelation(ErrorCorrelation):
     def thinned(self, *, stride: int) -> Self:
         return replace(self, observation_rate=self.observation_rate / stride)
 
+    def run_correlation_time(self, *, stride: int, used_count: int) -> float:
+        return self.thinned(stride=stride).correlation_observations
+
     @classmethod
     def motion_capture_at_100_hz(cls) -> Self:
         """
@@ -152,26 +181,34 @@ class ModelError:
     The spread of the errors at each observation.
     """
 
-    error_correlation: KnownErrorCorrelation
+    error_correlation: ModelErrorCorrelation
     """
     How long the errors stay correlated.
     """
 
     def noise_added_to(
-        self, *, noise: ObservationNoise, noise_correlation_time: float, stride: int
+        self,
+        *,
+        noise: ObservationNoise,
+        noise_correlation_time: float,
+        stride: int,
+        used_count: int,
     ) -> ObservationNoise:
         r"""
         :param noise: The sensor's noise.
         :param noise_correlation_time: How long it stays correlated, in observations at
             ``stride``, by which a fit tempers its loss.
+        :param used_count: How many observations of the run are used so far.
         :return: The noise :math:`\sigma` with :math:`\sigma^2 \tau = \sigma_n^2 \tau +
             \sigma_m^2 \tau_m` for this error's correlation time :math:`\tau_m` at
-            ``stride``: the variance of the errors' long-run mean, tempered the same way.
+            ``stride``: the variance of the used errors' mean, tempered the same way.
             Each orientation axis adds on its own, and one the sensor does not observe
             stays unobserved.
         """
         ratio = (
-            self.error_correlation.thinned(stride=stride).correlation_observations
+            self.error_correlation.run_correlation_time(
+                stride=stride, used_count=used_count
+            )
             / noise_correlation_time
         )
         return ObservationNoise(
