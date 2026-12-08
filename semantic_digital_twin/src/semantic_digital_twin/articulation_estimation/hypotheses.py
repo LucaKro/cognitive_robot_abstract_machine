@@ -194,6 +194,12 @@ class ScrewMotionHypothesis:
     The observations the last :meth:`update` fitted, none before the first.
     """
 
+    correlation_time: float = field(default=1.0, init=False)
+    """
+    The correlation time, in observations at the used stride, that the last
+    :meth:`update` divided the observations' loss by.
+    """
+
     used_noise: ObservationNoise | None = field(default=None, init=False)
     """
     The noise the last :meth:`update` weighed the errors by: :attr:`noise` with
@@ -209,7 +215,22 @@ class ScrewMotionHypothesis:
 
     def update(self, *, observations: PoseObservations) -> None:
         """
-        Refits the motion to ``observations``, all poses observed so far in order.
+        Refits the motion to ``observations``, all poses observed so far in order,
+        weighing them by the correlation time of this hypothesis's own errors.
+        """
+        used = self.select_used_observations(observations=observations)
+        self.refit(
+            used=used, correlation_time=self.estimate_correlation_time(used=used)
+        )
+
+    def select_used_observations(
+        self, *, observations: PoseObservations
+    ) -> PoseObservations:
+        """
+        :param observations: All poses observed so far, in order.
+        :return: Every :attr:`used_stride`-th of them, the stride doubled first, and
+            the positions of :attr:`parameters` thinned with it, until at most
+            :attr:`observation_budget` are left.
         """
         while (
             len(range(0, len(observations.parent_T_child_stack), self.used_stride))
@@ -220,35 +241,54 @@ class ScrewMotionHypothesis:
                 self.parameters = replace(
                     self.parameters, positions=self.parameters.positions[::2]
                 )
-        used = PoseObservations(
+        return PoseObservations(
             parent_T_child_stack=observations.parent_T_child_stack[:: self.used_stride]
         )
+
+    def estimate_correlation_time(self, *, used: PoseObservations) -> float:
+        """
+        :param used: The observations of :meth:`select_used_observations`.
+        :return: The correlation time, in observations at the used stride, of the errors
+            the previous motion leaves on the observations it fitted, or before the
+            first update those the belief's own axis leaves.
+        """
         if self.parameters is None:
-            start = ScrewMotionParameters.from_screw_axis(
-                observations=used,
-                noise=self.noise,
-                screw_axis_entries=self.prior.screw_axis_entries,
-            )
-            errors_for_weight = start
-            observations_for_weight = used
+            motion = self.starting_parameters(used=used)
+            fitted = used
         else:
-            start = self.parameters.copy_with_appended_positions(observations=used)
-            errors_for_weight = self.parameters
-            observations_for_weight = PoseObservations(
+            motion = self.parameters
+            fitted = PoseObservations(
                 parent_T_child_stack=used.parent_T_child_stack[
                     : len(self.parameters.positions)
                 ]
             )
-        prior_weight = self.error_correlation.thinned(
-            stride=self.used_stride
-        ).correlation_time(
-            errors=errors_for_weight.standardized_errors(
-                observations=observations_for_weight, noise=self.noise
-            )
+        return self.error_correlation.thinned(stride=self.used_stride).correlation_time(
+            errors=motion.standardized_errors(observations=fitted, noise=self.noise)
         )
+
+    def starting_parameters(self, *, used: PoseObservations) -> ScrewMotionParameters:
+        """
+        :param used: The observations of :meth:`select_used_observations`.
+        :return: The previous motion with positions for the new observations, or before
+            the first update the belief's own axis.
+        """
+        if self.parameters is None:
+            return ScrewMotionParameters.from_screw_axis(
+                observations=used,
+                noise=self.noise,
+                screw_axis_entries=self.prior.screw_axis_entries,
+            )
+        return self.parameters.copy_with_appended_positions(observations=used)
+
+    def refit(self, *, used: PoseObservations, correlation_time: float) -> None:
+        """
+        Refits the motion to ``used``, from :meth:`select_used_observations`, with the
+        observations' loss divided by ``correlation_time``, and weighs the belief.
+        """
+        self.correlation_time = correlation_time
         self.used_noise = self.model_error.noise_added_to(
             noise=self.noise,
-            noise_correlation_time=prior_weight,
+            noise_correlation_time=correlation_time,
             stride=self.used_stride,
         )
         refinement = ScrewMotionRefinement(
@@ -256,13 +296,14 @@ class ScrewMotionHypothesis:
             noise=self.used_noise,
             loss=self.loss,
             prior=self.prior,
-            prior_weight=prior_weight,
+            prior_weight=correlation_time,
         )
         self.parameters = refinement.refine(
-            parameters=start, iteration_count=refinement.maximum_iteration_count
+            parameters=self.starting_parameters(used=used),
+            iteration_count=refinement.maximum_iteration_count,
         )
         self.used_observations = used
-        curvature = self.posterior_curvature(prior_weight=prior_weight)
+        curvature = self.posterior_curvature(prior_weight=correlation_time)
         self.log_evidence = -np.inf
         self.screw_axis_covariance_matrix = None
         if not curvature.is_positive:
@@ -356,7 +397,8 @@ class ScrewMotionHypotheses:
         :param model_error: How far the joint strays from any screw motion, the same
             for every hypothesis.
         :param error_correlation: How the errors of consecutive observations are
-            correlated, the same for every hypothesis so that their evidence compares.
+            correlated; each update weighs every hypothesis by one correlation time
+            from it, see :meth:`update`.
         :return: One hypothesis per belief, the favored first, with the default stride
             and budget.
         """
@@ -381,10 +423,21 @@ class ScrewMotionHypotheses:
 
     def update(self, *, observations: PoseObservations) -> None:
         """
-        Refits every hypothesis to ``observations``, all poses observed so far in order.
+        Refits every hypothesis to ``observations``, all poses observed so far in order,
+        weighing them all by one correlation time: the shortest of those the
+        hypotheses' own errors show, see
+        :meth:`ScrewMotionHypothesis.estimate_correlation_time`.
         """
-        for hypothesis in self.hypotheses:
-            hypothesis.update(observations=observations)
+        used = [
+            hypothesis.select_used_observations(observations=observations)
+            for hypothesis in self.hypotheses
+        ]
+        correlation_time = min(
+            hypothesis.estimate_correlation_time(used=observations_used)
+            for hypothesis, observations_used in zip(self.hypotheses, used)
+        )
+        for hypothesis, observations_used in zip(self.hypotheses, used):
+            hypothesis.refit(used=observations_used, correlation_time=correlation_time)
 
     @property
     def probabilities(self) -> npt.NDArray[np.float64]:
