@@ -70,8 +70,9 @@ class NotHomogeneousTransformationError(UsageError):
 class InvalidStandardDeviationError(UsageError):
     """
     Raised when observation noise is given a standard deviation that is negative or not
-    a number, a position standard deviation that is infinite, or a number of orientation
-    standard deviations other than three.
+    a number, a position standard deviation that is infinite, a number of orientation
+    standard deviations other than three, or exactly two infinite orientation standard
+    deviations.
     """
 
     standard_deviations: list[float]
@@ -83,13 +84,15 @@ class InvalidStandardDeviationError(UsageError):
         return (
             f"The standard deviation(s) {self.standard_deviations} are invalid: each "
             f"must be zero or positive, a position's finite, and an orientation's one "
-            f"per axis of the child's frame."
+            f"per axis of the child's frame, of which none, one or all three may be "
+            f"infinite, but not exactly two."
         )
 
     def suggest_correction(self) -> str:
         return (
             "give a finite position standard deviation and three orientation standard "
-            "deviations, infinite for an axis whose orientation is not observed."
+            "deviations, infinite for an axis whose orientation is not observed; with "
+            "two axes unobserved, leave all three unobserved."
         )
 
 

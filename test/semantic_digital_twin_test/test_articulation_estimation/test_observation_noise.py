@@ -217,8 +217,42 @@ def test_isotropic_noise_reproduces_the_recorded_fits():
 
 
 def test_isotropic_noise_has_one_standard_deviation_per_axis():
-    noise = isotropic_tracker_noise()
-    assert_allclose(noise.orientation_standard_deviations, [0.005, 0.005, 0.005])
+    orientation_standard_deviation = 0.005
+    noise = ObservationNoise.isotropic(
+        position_standard_deviation=0.001,
+        orientation_standard_deviation=orientation_standard_deviation,
+    )
+    assert_allclose(
+        noise.orientation_standard_deviations, [orientation_standard_deviation] * 3
+    )
+
+
+def test_the_scale_of_an_unobserved_orientation_changes_no_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """
+    :attr:`ObservationNoise.unobserved_orientation_scale` only fixes how long a screw
+    axis is, so whatever its value, every hypothesis of a set keeps its evidence.
+    """
+    observations = door_seen_through_a_free_grasp(
+        noise=isotropic_tracker_noise(), seed=5
+    )
+    log_evidences = {}
+    for scale in [ObservationNoise.unobserved_orientation_scale, 0.02, 50.0]:
+        monkeypatch.setattr(ObservationNoise, "unobserved_orientation_scale", scale)
+        hypotheses = door_against_a_slide(
+            noise=ObservationNoise(
+                position_standard_deviation=0.001,
+                orientation_standard_deviations=np.array([0.005, 0.005, np.inf]),
+            ),
+            observations=observations,
+        )
+        log_evidences[scale] = [
+            hypothesis.log_evidence for hypothesis in hypotheses.hypotheses
+        ]
+    default, *others = log_evidences.values()
+    for other in others:
+        assert_allclose(other, default, atol=1e-6)
 
 
 # %% Unobserved axes
