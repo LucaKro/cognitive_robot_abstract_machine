@@ -196,7 +196,7 @@ whole motion: a single belief is only safe among alternatives the observations c
 
 [Competing beliefs](articulation_estimation.md#competing-beliefs) make a belief safe. Each set holds one
 of the beliefs above, favored at even odds against all alternatives together rather than at the
-estimator's default of 0.35, and as alternatives the
+estimator's default of 0.2, and as alternatives the
 twelve hinges along the edges of the box around the part's mesh and the three slides along its axes, the
 rest of the odds shared equally. Their spreads are how far the nearest edge or axis lies from the
 joints: 3.9° and 1.75 cm for hinges, 3.6° for slides. Every hypothesis counts its belief as much as the
@@ -329,9 +329,14 @@ the sets at least 90 % sure right about as often over both kinds, 94 % against 9
 excursion, and is not
 used, as that share is set by the experiment's mix and says nothing of a real belief's.
 
-The estimator trusts a favored belief at 0.35 unless told otherwise, a weight chosen on sets built from
-this dataset, where the favored belief is of the right kind in 80 % of cases by construction; like the
-held-out choice above, it is set by that mix and says nothing of how often a real belief is right.
+The estimator trusts a favored belief at 0.2 unless told otherwise, the odds the held-out choice above
+picks for 11 of the 14 objects. Like that choice, it is set by this experiment's mix, four of five favored
+beliefs of the right kind, and says nothing of how often a real belief is right; on the held-out objects
+it predicts the handle no better than even odds.
+
+```{note}
+An analytic simulation of a robot opening doors, drawers and flaps, not in the repository, favored 0.35.
+```
 
 The odds the set does use depend on the alternatives as well: as the favored belief's even odds are
 shared with twelve hinges and three slides, a favored hinge's kind starts at 90 % and a favored slide's

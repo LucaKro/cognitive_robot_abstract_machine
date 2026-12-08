@@ -390,14 +390,13 @@ class ScrewMotionHypotheses:
         noise: ObservationNoise,
         model_error: ModelError,
         error_correlation: ErrorCorrelation,
-        favored_probability: float = 0.35,
+        favored_probability: float = 0.2,
     ) -> Self:
         """
         :param favored: The belief held, such as a semantic digital twin's.
         :param favored_probability: How much to trust the favored belief: its
             probability before any observation, the alternatives sharing the rest
-            equally. The default was chosen on sets built from the RBO dataset, where
-            the favored belief is of the right kind in 80 % of cases by construction.
+            equally.
         :param alternatives: The beliefs it competes with.
         :param noise: The noise the sensor adds to each observation.
         :param model_error: How far the joint strays from any screw motion, the same
