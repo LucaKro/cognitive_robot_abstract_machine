@@ -183,10 +183,10 @@ class ScrewMotionParameters:
         :param screw_axis_entries: The screw axis :math:`S` the child is guessed to move
             along.
         :return: The guess with the first observation as the pose at position zero and
-            the position at each observation the sum of the :meth:`position_steps`,
+            the position at each observation the sum of the :meth:`estimate_position_steps`,
             oriented so that the last position is not negative.
         """
-        position_steps = cls.position_steps(
+        position_steps = cls.estimate_position_steps(
             observations=observations,
             noise=noise,
             screw_axis_entries=screw_axis_entries,
@@ -199,7 +199,7 @@ class ScrewMotionParameters:
         )
 
     @classmethod
-    def position_steps(
+    def estimate_position_steps(
         cls,
         *,
         observations: PoseObservations,

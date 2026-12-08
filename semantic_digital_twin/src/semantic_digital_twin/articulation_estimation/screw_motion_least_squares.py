@@ -270,10 +270,12 @@ def write_free_axis_orientation_errors(
     out: npt.NDArray[np.float64],
 ) -> None:
     """
-    Writes the orientation errors of the rotation ``relative`` from a predicted to an
-    observed orientation, shape (3, 3), into ``out``, shape (3,), while the orientation
-    about ``free_axis`` is unobserved: zero about that axis and, about each other axis,
-    how far the free axis tilts about it, divided by its standard deviation.
+    Writes the errors of the rotation ``relative``, shape (3, 3), from a predicted to an
+    observed orientation into ``out``, shape (3,): zero about the unobserved ``free_axis``
+    and, about each other axis, the sine of the free axis's tilt over its deviation.
+
+    .. warning:: The sine grows with the tilt only up to a quarter turn: a free axis
+        tilted further has smaller errors, and one turned over has none.
     """
     second = (free_axis + 1) % 3
     third = (free_axis + 2) % 3
@@ -344,12 +346,10 @@ def predict_errors(
     predicted: npt.NDArray[np.float64],
 ) -> None:
     """
-    Writes the predicted pose of each observation into ``predicted``, shape (n, 4, 4), the
-    rotation from its predicted to its observed orientation into
-    ``relative_rotations``, shape (n, 3, 3), and its position and then orientation
-    errors, divided by their standard deviations, into ``errors``, shape (n, 6). The
-    orientation errors are the rotation vector in the predicted pose's frame, or, while
-    one axis is unobserved, :func:`write_free_axis_orientation_errors`.
+    Writes each observation's predicted pose into ``predicted``, shape (n, 4, 4), the
+    rotation from it to the observed pose into ``relative_rotations``, shape (n, 3, 3),
+    and the position and rotation vector errors over their standard deviations into
+    ``errors``, shape (n, 6), or :func:`write_free_axis_orientation_errors`'s.
     """
     free_axis = free_orientation_axis(orientation_deviations)
     coordinates = np.empty(6)
@@ -411,11 +411,10 @@ def linearize(
     position_gradients: npt.NDArray[np.float64],
 ) -> None:
     """
-    Computes each observation's derivatives by the twelve shared numbers and by its
-    position (see :meth:`ScrewMotionParameters.linearized_errors`) from the errors and
-    relative rotations :func:`predict_errors` wrote, adds them to the
-    Gauss-Newton equations of the summed soft-L1 loss (see :class:`NormalEquations`) and,
-    if ``keep_jacobians``, writes them into shapes (n, 6, 12) and (n, 6).
+    Computes the derivatives of each observation's errors from :func:`predict_errors`,
+    see :meth:`ScrewMotionParameters.linearized_errors`, adds them to the Gauss-Newton
+    equations of the summed soft-L1 loss, see :class:`NormalEquations`, and, if
+    ``keep_jacobians``, writes them into shapes (n, 6, 12) and (n, 6).
     """
     shared_hessian[:] = 0.0
     shared_gradient[:] = 0.0

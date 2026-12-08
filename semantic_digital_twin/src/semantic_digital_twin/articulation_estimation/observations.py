@@ -104,12 +104,10 @@ class PoseObservations:
 @dataclass(kw_only=True, eq=False)
 class ObservationNoise:
     """
-    How far an observed pose may lie from the true one, as the standard deviations of
-    independent, normally distributed errors.
+    How far an observed pose may lie from the true one, as independent normal errors.
 
-    An infinite orientation standard
-    deviation marks an axis whose orientation is not observed, such as the axis a grasp
-    turns freely about: one such axis, or all three.
+    An infinite orientation standard deviation marks an axis whose orientation is not
+    observed, such as the axis a grasp turns freely about: one such axis, or all three.
     """
 
     position_standard_deviation: float
