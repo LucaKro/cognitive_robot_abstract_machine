@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
+from scipy.spatial.transform import Rotation
+
 from krrood_spatial_math.spatial_types import ScrewAxis, Vector3Dimensional
 from semantic_digital_twin.articulation_estimation.exceptions import (
     NoHypothesesError,
@@ -29,6 +31,7 @@ from semantic_digital_twin.articulation_estimation.refinement import (
     ScrewMotionRefinement,
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
+    EstimatedErrorCorrelation,
     KnownErrorCorrelation,
     ModelError,
 )
@@ -347,6 +350,47 @@ def test_the_favored_belief_is_trusted_at_the_chosen_weight_by_default(
     assert [hypothesis.prior_probability for hypothesis in hypotheses.hypotheses] == (
         pytest.approx([0.35, 0.325, 0.325])
     )
+
+
+def test_every_hypothesis_of_a_set_weighs_the_observations_by_one_correlation_time():
+    """
+    A door seen through a grasp that does not turn leaves each belief slowly varying
+    errors, which look long correlated; were each hypothesis weighed by its own errors'
+    correlation, misfitting would pay.
+
+    Every hypothesis of a set is weighed alike.
+    """
+    random_numbers = np.random.default_rng(0)
+    angles = np.linspace(0.0, np.radians(20.0), 60)
+    stack = np.tile(np.eye(4), (len(angles), 1, 1))
+    stack[:, :3, 3] = Rotation.from_rotvec(np.outer(angles, [0.0, 0.0, 1.0])).apply(
+        [0.4, 0.0, 0.9]
+    ) + random_numbers.normal(scale=0.001, size=(len(angles), 3))
+    stack[:, :3, :3] = Rotation.from_rotvec(
+        random_numbers.normal(scale=0.005, size=(len(angles), 3))
+    ).as_matrix()
+    hypotheses = ScrewMotionHypotheses.from_favored_belief(
+        favored=hinge_through(
+            point=np.zeros(3),
+            direction=np.array([0.0, 0.0, 1.0]),
+            direction_degrees=5.0,
+            line=0.02,
+        ),
+        favored_probability=0.5,
+        alternatives=[
+            slide_along(direction=np.array([0.0, 1.0, 0.0]), direction_degrees=10.0)
+        ],
+        noise=ObservationNoise(
+            position_standard_deviation=0.001, orientation_standard_deviation=0.05
+        ),
+        model_error=ModelError.none(),
+        error_correlation=EstimatedErrorCorrelation(),
+    )
+
+    hypotheses.update(observations=PoseObservations(parent_T_child_stack=stack))
+
+    hinge, slide = hypotheses.hypotheses
+    assert hinge.correlation_time == slide.correlation_time
 
 
 def test_probabilities_are_the_prior_times_the_evidence_normalized(
