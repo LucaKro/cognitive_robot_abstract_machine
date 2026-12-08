@@ -565,8 +565,10 @@ for count in range(2, len(door_poses) + 1):
 ```
 
 The door's turn shows in its orientation from the second pose on, so the hinge wins at once, though the
-twin gave the slide four times its odds. All hypotheses take the same `ErrorCorrelation`, as their
-evidence is only comparable under one weighting of the observations. Each fits every third observation
+twin gave the slide four times its odds. All hypotheses take the same `ErrorCorrelation`, and each
+update weighs all of them by one correlation time, the shortest their own errors show: their evidence
+is only comparable under one weighting of the observations, and a belief that misfits leaves slowly
+varying errors, which would otherwise earn it a longer correlation time and a softer loss. Each fits every third observation
 by default, since a tracker at 100 Hz repeats nearly the same error in consecutive poses, and at most
 100 of them, doubling the stride beyond, so that an update takes about the same time however long the
 motion goes on; a `KnownErrorCorrelation` in seconds is converted to that stride. This door is observed

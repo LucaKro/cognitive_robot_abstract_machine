@@ -31,6 +31,8 @@ from semantic_digital_twin.articulation_estimation.observations import (
 )
 from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.uncertainty import (
+    ErrorCorrelation,
+    EstimatedErrorCorrelation,
     KnownErrorCorrelation,
     ModelError,
 )
@@ -139,7 +141,10 @@ def door_hinge() -> ArticulationPrior:
 
 
 def door_against_a_slide(
-    *, noise: ObservationNoise, observations: PoseObservations
+    *,
+    noise: ObservationNoise,
+    error_correlation: ErrorCorrelation,
+    observations: PoseObservations,
 ) -> ScrewMotionHypotheses:
     """
     :return: :func:`door_hinge` at even odds against a slide along the handle's first
@@ -153,7 +158,7 @@ def door_against_a_slide(
         ],
         noise=noise,
         model_error=ModelError.none(),
-        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        error_correlation=error_correlation,
     )
     hypotheses.update(observations=observations)
     return hypotheses
@@ -245,6 +250,7 @@ def test_the_scale_of_an_unobserved_orientation_changes_no_evidence(
                 position_standard_deviation=0.001,
                 orientation_standard_deviations=np.array([0.005, 0.005, np.inf]),
             ),
+            error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
             observations=observations,
         )
         log_evidences[scale] = [
@@ -306,9 +312,15 @@ def test_a_door_seen_through_a_free_grasp_turns_once_the_free_axis_is_unobserved
         orientation_standard_deviations=np.array([0.005, 0.005, np.inf]),
     )
 
-    seen_as_turning = door_against_a_slide(noise=isotropic, observations=observations)
+    seen_as_turning = door_against_a_slide(
+        noise=isotropic,
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        observations=observations,
+    )
     seen_through_grasp = door_against_a_slide(
-        noise=free_about_vertical, observations=observations
+        noise=free_about_vertical,
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        observations=observations,
     )
 
     assert seen_as_turning.most_likely.prior is not seen_as_turning.hypotheses[0].prior
@@ -323,6 +335,28 @@ def test_a_door_seen_through_a_free_grasp_turns_once_the_free_axis_is_unobserved
         < belief.direction_standard_deviation
     )
     assert np.linalg.norm(line.point[:2]) < belief.line_standard_deviation
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_a_door_seen_through_a_free_grasp_turns_with_an_estimated_correlation(
+    seed: int,
+):
+    """
+    With the correlation of the errors estimated rather than known, the hinge still
+    wins: misfitting the free grasp's observations earns the slide no softer loss.
+    """
+    hypotheses = door_against_a_slide(
+        noise=ObservationNoise(
+            position_standard_deviation=0.001,
+            orientation_standard_deviations=np.array([0.005, 0.005, np.inf]),
+        ),
+        error_correlation=EstimatedErrorCorrelation(),
+        observations=door_seen_through_a_free_grasp(
+            noise=isotropic_tracker_noise(), seed=seed
+        ),
+    )
+
+    assert hypotheses.probabilities[0] > 0.9
 
 
 def test_no_observed_orientation_fits_the_positions_alone():
