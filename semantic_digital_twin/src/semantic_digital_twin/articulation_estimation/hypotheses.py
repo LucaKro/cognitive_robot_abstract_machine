@@ -231,6 +231,10 @@ class ScrewMotionHypothesis:
         :return: Every :attr:`used_stride`-th of them, the stride doubled first, and
             the positions of :attr:`parameters` thinned with it, until at most
             :attr:`observation_budget` are left.
+
+        .. warning:: The used poses keep the half revolution between consecutive poses
+            of :class:`PoseObservations` only while the child turns by less than that
+            in :attr:`used_stride` observations, or the refinement shortens right steps.
         """
         while (
             len(range(0, len(observations.parent_T_child_stack), self.used_stride))
