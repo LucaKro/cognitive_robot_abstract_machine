@@ -66,6 +66,33 @@ class NotHomogeneousTransformationError(UsageError):
         return "pass each pose as a homogeneous transformation matrix."
 
 
+@dataclass(kw_only=True)
+class InvalidStandardDeviationError(UsageError):
+    """
+    Raised when observation noise is given a standard deviation that is negative or not
+    a number, a position standard deviation that is infinite, or a number of orientation
+    standard deviations other than three.
+    """
+
+    standard_deviations: list[float]
+    """
+    The standard deviations given.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The standard deviation(s) {self.standard_deviations} are invalid: each "
+            f"must be zero or positive, a position's finite, and an orientation's one "
+            f"per axis of the child's frame."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "give a finite position standard deviation and three orientation standard "
+            "deviations, infinite for an axis whose orientation is not observed."
+        )
+
+
 # %% Uncertainty
 @dataclass(kw_only=True)
 class TooFewObservationsForUncertaintyError(UsageError):

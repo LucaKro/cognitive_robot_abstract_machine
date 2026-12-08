@@ -98,14 +98,14 @@ def observed_poses(
         Rotation.from_matrix(poses[:, :3, :3])
         * Rotation.from_rotvec(
             random_numbers.normal(
-                scale=noise.orientation_standard_deviation, size=(len(poses), 3)
+                scale=noise.orientation_standard_deviations, size=(len(poses), 3)
             )
         )
     ).as_matrix()
     return poses
 
 
-tracker_noise = ObservationNoise(
+tracker_noise = ObservationNoise.isotropic(
     position_standard_deviation=0.001, orientation_standard_deviation=0.005
 )
 door_poses = observed_poses(
@@ -120,8 +120,14 @@ door_poses = observed_poses(
 
 `PoseObservations` holds the observed poses of the door relative to its cabinet, in the order they were
 observed. `ObservationNoise` states how far an observed pose may lie from the true one, as standard
-deviations. The fit has to be told the noise: without it, a millimeter of wobble could be taken as a
-motion, or a real motion as wobble.
+deviations: one for each coordinate of the position, and one for the orientation about each axis of the
+door's frame, here the same about all three. The fit has to be told the noise: without it, a millimeter
+of wobble could be taken as a motion, or a real motion as wobble.
+
+An infinite orientation standard deviation marks an axis whose orientation is not observed. A robot that
+holds a handle in a grasp that turns freely about the handle's bar reports the gripper's orientation, not
+the handle's, about that axis; leaving it unobserved keeps the fit from reading the gripper's orientation
+as the door's. The positions and the other axes still pin down the motion.
 
 ```{code-cell} ipython3
 door_fit = ScrewMotionFit.fit(

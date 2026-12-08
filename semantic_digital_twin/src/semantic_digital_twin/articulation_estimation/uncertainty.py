@@ -167,6 +167,8 @@ class ModelError:
         :return: The noise :math:`\sigma` with :math:`\sigma^2 \tau = \sigma_n^2 \tau +
             \sigma_m^2 \tau_m` for this error's correlation time :math:`\tau_m` at
             ``stride``: the variance of the errors' long-run mean, tempered the same way.
+            Each orientation axis adds on its own, and one the sensor does not observe
+            stays unobserved.
         """
         ratio = (
             self.error_correlation.thinned(stride=stride).correlation_observations
@@ -180,12 +182,10 @@ class ModelError:
                     * self.standard_deviations.position_standard_deviation,
                 )
             ),
-            orientation_standard_deviation=float(
-                np.hypot(
-                    noise.orientation_standard_deviation,
-                    np.sqrt(ratio)
-                    * self.standard_deviations.orientation_standard_deviation,
-                )
+            orientation_standard_deviations=np.hypot(
+                noise.orientation_standard_deviations,
+                np.sqrt(ratio)
+                * self.standard_deviations.orientation_standard_deviations,
             ),
         )
 
@@ -195,7 +195,7 @@ class ModelError:
         :return: No error: a joint that moves exactly along a screw axis.
         """
         return cls(
-            standard_deviations=ObservationNoise(
+            standard_deviations=ObservationNoise.isotropic(
                 position_standard_deviation=0.0, orientation_standard_deviation=0.0
             ),
             error_correlation=KnownErrorCorrelation(

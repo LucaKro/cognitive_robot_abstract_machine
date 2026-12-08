@@ -136,7 +136,7 @@ class SyntheticJoint:
             Rotation.from_matrix(world_T_child[:, :3, :3])
             * Rotation.from_rotvec(
                 random_numbers.normal(
-                    scale=noise.orientation_standard_deviation,
+                    scale=noise.orientation_standard_deviations,
                     size=(len(self.positions), 3),
                 )
             )
@@ -205,7 +205,7 @@ class SyntheticDataset:
     """
 
     noise: ObservationNoise = field(
-        default_factory=lambda: ObservationNoise(
+        default_factory=lambda: ObservationNoise.isotropic(
             position_standard_deviation=5e-4, orientation_standard_deviation=2e-3
         )
     )
@@ -336,7 +336,7 @@ def test_joint_motion_reads_each_row_by_marker_set_identifier(tmp_path: Path):
     synthetic = SyntheticDataset(
         directory=tmp_path,
         joint=revolute_joint(),
-        noise=ObservationNoise(
+        noise=ObservationNoise.isotropic(
             position_standard_deviation=0.0, orientation_standard_deviation=0.0
         ),
     )
@@ -488,7 +488,7 @@ def test_excursion_ignores_an_outlier(
 
     fit = FullFit.from_motion(
         motion=motion,
-        initial_noise=ObservationNoise(
+        initial_noise=ObservationNoise.isotropic(
             position_standard_deviation=1e-3, orientation_standard_deviation=5e-3
         ),
     )
@@ -592,7 +592,7 @@ def test_a_door_turning_at_its_edge_matches_its_mesh(tmp_path: Path):
 
     full_fit = FullFit(
         motion=motion,
-        noise=ObservationNoise(
+        noise=ObservationNoise.isotropic(
             position_standard_deviation=0.001, orientation_standard_deviation=0.005
         ),
         screw_axis_entries=joint.screw_axis_entries,
@@ -615,7 +615,7 @@ def test_a_hinge_far_from_the_mesh_does_not_match_it(tmp_path: Path):
 
     full_fit = FullFit(
         motion=motion,
-        noise=ObservationNoise(
+        noise=ObservationNoise.isotropic(
             position_standard_deviation=0.001, orientation_standard_deviation=0.005
         ),
         screw_axis_entries=np.array([0.0, 0.0, 1.0, 0.0, -2.0, 0.0]),
@@ -715,7 +715,7 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
         screw_axis_entries=np.array([0.0, 0.0, 1.0, 0.0, -0.3, 0.0]),
         positions=np.linspace(0.0, 1.2, 600),
     )
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
     random_numbers = np.random.default_rng(9)
@@ -727,7 +727,7 @@ def test_spread_of_a_screw_motion_with_independent_noise_holds_the_handle():
         Rotation.from_matrix(stack[:, :3, :3])
         * Rotation.from_rotvec(
             random_numbers.normal(
-                scale=noise.orientation_standard_deviation, size=(len(stack), 3)
+                scale=noise.orientation_standard_deviations, size=(len(stack), 3)
             )
         )
     ).as_matrix()
@@ -934,7 +934,7 @@ def test_recordings_of_the_same_joint_share_frames_unless_a_marker_set_moved(
     first, second = [
         FullFit.from_motion(
             motion=rbo.joint_motions(interaction=interaction)[0],
-            initial_noise=ObservationNoise(
+            initial_noise=ObservationNoise.isotropic(
                 position_standard_deviation=0.001, orientation_standard_deviation=0.005
             ),
         )
@@ -967,7 +967,7 @@ def test_the_other_recording_drawn_does_not_depend_on_the_order_of_the_fits(
     fits = [
         FullFit.from_motion(
             motion=rbo.joint_motions(interaction=interaction)[0],
-            initial_noise=ObservationNoise(
+            initial_noise=ObservationNoise.isotropic(
                 position_standard_deviation=0.001, orientation_standard_deviation=0.005
             ),
         )
