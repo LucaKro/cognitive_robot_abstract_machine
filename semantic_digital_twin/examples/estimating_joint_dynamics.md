@@ -94,6 +94,34 @@ These standard deviations cover noise, not a law that does not fit the joint. Wh
 deviates from the law, for example through friction that is not exactly Coulomb, they are too narrow.
 ```
 
+## On a robot
+
+A robot does not measure the joint directly. It measures the pose of its gripper, which holds the part,
+and the wrench at its wrist. `GraspedJointMeasurements` turns both into what the estimator takes:
+
+- `joint_position(parent_T_gripper=...)` reads the joint position from how far the gripper has turned
+  about the joint's axis (or moved along it) since the grasp began;
+- `generalized_force(wrench=..., parent_T_sensor=...)` re-expresses the wrist `Wrench` in the joint
+  parent's frame and takes the force it exerts along the joint's screw axis, see
+  [Wrenches and the force a joint feels](https://cram2.github.io/cognitive_robot_abstract_machine/krrood_spatial_math/wrenches.html).
+
+`GraspedJointMeasurements.from_connection(world=..., connection=..., gripper=...)` sets it up from a
+`ScrewAxisConnection` and the robot's gripper body when the grasp begins. The grasp has to stay rigid: a
+gripper that slips moves without the joint.
+
+The sensor also carries the hand between it and the part. `GripperLoad` describes that hand by its mass,
+centre of mass and inertia in the sensor's frame:
+
+- `wrench_on_part(measured_wrench=..., parent_T_sensor=..., gravity=...)` removes the hand's weight from
+  the measured wrench, whatever the sensor's orientation. On a door's vertical hinge the weight exerts no
+  torque, but on a lid's horizontal hinge it does, and it would otherwise be read as part of the lid;
+- the hand's inertia stays in the wrench. For a rigid grasp it is the same at every position of the
+  joint, so the estimated inertia is that of the part and the hand together, and
+  `inertia_along_joint(screw_axis=..., parent_T_sensor=...)` gives the hand's share to subtract.
+
+The estimator also needs the sensors' noise: the force/torque sensor's in the direction of the joint,
+and that of the joint position read from the gripper pose.
+
 ## Example
 
 The joint below follows the law of a door exactly: inertia 3.2 kg m², damping 0.8 N m s, dry friction
