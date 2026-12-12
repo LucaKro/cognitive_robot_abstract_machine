@@ -114,6 +114,7 @@ class WorldFixture(StrEnum):
     PRISMATIC_BOT2 = "prismatic_bot2"
     PR2_WORLD = "pr2_world_state_reset"
     PR2_APARTMENT_CONTEXT = "pr2_apartment_context"
+    X3_UAV_WORLD = "x3_uav_world"
 
 
 @dataclass

@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
-from typing_extensions import Union
 
 from semantic_digital_twin.adapters.ros.latest_message_subscriber import (
     LatestMessageSubscriber,
@@ -32,8 +31,7 @@ from krrood_spatial_math.spatial_types import (
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
     Connection6DoF,
-    DifferentialDrive,
-    OmniDrive,
+    Drive,
 )
 
 # %% base classes
@@ -199,7 +197,7 @@ class OdometrySynchronizer(TopicInputSynchronizer[Odometry]):
     Writes the pose of an odometry message into a drive connection.
     """
 
-    connection: Union[OmniDrive, DifferentialDrive] = field(kw_only=True)
+    connection: Drive = field(kw_only=True)
     """
     The drive connection whose origin follows the odometry.
     """

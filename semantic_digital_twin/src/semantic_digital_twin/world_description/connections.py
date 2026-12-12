@@ -1,6 +1,6 @@
 """
 The connections between kinematic structure entities: fixed ones, ones that move their
-child along a screw axis, ones with six degrees of freedom, and wheeled drives.
+child along a screw axis, ones with six degrees of freedom, and drives.
 """
 
 from __future__ import annotations
@@ -710,10 +710,10 @@ class Connection6DoF(Connection):
 
 
 @dataclass(eq=False, kw_only=True)
-class WheeledDrive(ActiveConnection, HasUpdateState, ABC):
+class Drive(ActiveConnection, HasUpdateState, ABC):
     """
-    Superclass for connections that describe a drive, e.g., an omnidirectional drive or
-    a differential drive.
+    A connection that moves a robot's root relative to its ``odom`` frame at the
+    velocities it is commanded, and holds the odometry it measures.
     """
 
     x: DegreeOfFreedom = field(kw_only=True)
@@ -739,6 +739,24 @@ class WheeledDrive(ActiveConnection, HasUpdateState, ABC):
     yaw: DegreeOfFreedom = field(kw_only=True)
     """
     Active DoF describing rotation around the robot's z-axis.
+    """
+
+    @property
+    @abstractmethod
+    def translational_velocity_dofs(self) -> list[DegreeOfFreedom]:
+        """
+        The degrees of freedom commanding the drive's velocity along the x, y and z of
+        the robot's heading, in that order.
+
+        The list ends before the first axis the drive cannot move along.
+        """
+
+
+@dataclass(eq=False, kw_only=True)
+class WheeledDrive(Drive, ABC):
+    """
+    Superclass for drives that move their child on the floor, e.g., an omnidirectional
+    drive or a differential drive.
     """
 
     @property
@@ -948,6 +966,10 @@ class OmniDrive(WheeledDrive):
         return [self.x_velocity, self.y_velocity, self.yaw]
 
     @property
+    def translational_velocity_dofs(self) -> list[DegreeOfFreedom]:
+        return [self.x_velocity, self.y_velocity]
+
+    @property
     def passive_dofs(self) -> list[DegreeOfFreedom]:
         return [self.x, self.y, self.roll, self.pitch]
 
@@ -1094,6 +1116,10 @@ class DifferentialDrive(WheeledDrive):
         return [self.x_velocity, self.yaw]
 
     @property
+    def translational_velocity_dofs(self) -> list[DegreeOfFreedom]:
+        return [self.x_velocity]
+
+    @property
     def passive_dofs(self) -> list[DegreeOfFreedom]:
         return [self.x, self.y, self.roll, self.pitch]
 
@@ -1110,3 +1136,210 @@ class DifferentialDrive(WheeledDrive):
 
     def get_free_variable_names(self) -> list[UUID]:
         return [self.x.id, self.y.id, self.yaw.id]
+
+
+@dataclass(eq=False, kw_only=True)
+class FlyingDrive(Drive):
+    """
+    A connection describing the drive of a multicopter.
+
+    It moves its child along the x, y and z of its heading, the frame its yaw turns, and
+    rotates it about z. Its roll and pitch are only measured: they follow from the
+    accelerations the drive flies, so they cannot be commanded.
+    """
+
+    z: DegreeOfFreedom = field(kw_only=True)
+    """
+    Passive DoF describing the measured odometry in z with respect to the parent frame.
+    """
+
+    x_velocity: DegreeOfFreedom = field(kw_only=True)
+    """
+    Active DoF describing the measured and commanded velocity along the heading's x.
+
+    Its position stays 0.
+    """
+
+    y_velocity: DegreeOfFreedom = field(kw_only=True)
+    """
+    Active DoF describing the measured and commanded velocity along the heading's y.
+
+    Its position stays 0.
+    """
+
+    z_velocity: DegreeOfFreedom = field(kw_only=True)
+    """
+    Active DoF describing the measured and commanded velocity along z.
+
+    Its position stays 0.
+    """
+
+    def add_to_world(self, *, world: World):
+        """
+        Extends :meth:`WorldEntity.add_to_world` by building the pose and the velocity
+        frames from the degrees of freedom.
+        """
+        super().add_to_world(world=world)
+        odom_T_heading = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=self.x.variables.position,
+            y=self.y.variables.position,
+            z=self.z.variables.position,
+            yaw=self.yaw.variables.position,
+        )
+        heading_T_heading_velocity = (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=self.x_velocity.variables.position,
+                y=self.y_velocity.variables.position,
+                z=self.z_velocity.variables.position,
+            )
+        )
+        heading_velocity_T_body = (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                roll=self.roll.variables.position,
+                pitch=self.pitch.variables.position,
+            )
+        )
+        self._kinematics = (
+            odom_T_heading @ heading_T_heading_velocity @ heading_velocity_T_body
+        )
+        self._kinematics.child_frame = self.child
+
+    @classmethod
+    def create_with_dofs(
+        cls,
+        *,
+        world: World,
+        parent: KinematicStructureEntity,
+        child: KinematicStructureEntity,
+        name: PrefixedName | None = None,
+        parent_T_connection_expression: HomogeneousTransformationMatrix3Dimensional
+        | None = None,
+        connection_T_child_expression: HomogeneousTransformationMatrix3Dimensional
+        | None = None,
+        translation_velocity_limits: float = 0.6,
+        rotation_velocity_limits: float = 0.5,
+    ) -> Self:
+        """
+        Create the drive with its degrees of freedom, added to ``world``.
+
+        :param world: The world the degrees of freedom are added to.
+        :param parent: The frame the drive measures its odometry in.
+        :param child: The root of the robot the drive moves.
+        :param name: Name of the connection. If None, it is generated from the parent
+            and the child.
+        :param parent_T_connection_expression: The fixed transformation from the parent
+            to the connection. Identity if None.
+        :param connection_T_child_expression: The fixed transformation from the
+            connection to the child. Identity if None.
+        :param translation_velocity_limits: The speed limit of each translational
+            velocity, in m/s.
+        :param rotation_velocity_limits: The speed limit of the yaw, in rad/s.
+        :return: The drive.
+        """
+        name = name or cls._generate_default_name(parent=parent, child=child)
+        prefix = str(name)
+
+        def add_degree_of_freedom(
+            *, dof_name: str, maximum_speed: float | None = None
+        ) -> DegreeOfFreedom:
+            degree_of_freedom = DegreeOfFreedom(
+                name=PrefixedName(name=dof_name, prefix=prefix),
+                limits=DegreeOfFreedomLimits.from_position_range_and_speed(
+                    maximum_speed=maximum_speed
+                ),
+            )
+            world.add_degree_of_freedom(dof=degree_of_freedom)
+            return degree_of_freedom
+
+        return cls(
+            parent=parent,
+            child=child,
+            parent_T_connection_expression=parent_T_connection_expression,
+            connection_T_child_expression=connection_T_child_expression,
+            name=name,
+            x=add_degree_of_freedom(dof_name="x"),
+            y=add_degree_of_freedom(dof_name="y"),
+            z=add_degree_of_freedom(dof_name="z"),
+            roll=add_degree_of_freedom(dof_name="roll"),
+            pitch=add_degree_of_freedom(dof_name="pitch"),
+            yaw=add_degree_of_freedom(
+                dof_name="yaw", maximum_speed=rotation_velocity_limits
+            ),
+            x_velocity=add_degree_of_freedom(
+                dof_name="x_vel", maximum_speed=translation_velocity_limits
+            ),
+            y_velocity=add_degree_of_freedom(
+                dof_name="y_vel", maximum_speed=translation_velocity_limits
+            ),
+            z_velocity=add_degree_of_freedom(
+                dof_name="z_vel", maximum_speed=translation_velocity_limits
+            ),
+        )
+
+    @property
+    def active_dofs(self) -> list[DegreeOfFreedom]:
+        return [*self.translational_velocity_dofs, self.yaw]
+
+    @property
+    def translational_velocity_dofs(self) -> list[DegreeOfFreedom]:
+        return [self.x_velocity, self.y_velocity, self.z_velocity]
+
+    @property
+    def passive_dofs(self) -> list[DegreeOfFreedom]:
+        return [self.x, self.y, self.z, self.roll, self.pitch]
+
+    @property
+    def origin(self) -> HomogeneousTransformationMatrix3Dimensional:
+        """
+        The transformation from the parent to the child.
+        """
+        return super().origin
+
+    @origin.setter
+    def origin(
+        self, transformation: NpMatrix4x4 | HomogeneousTransformationMatrix3Dimensional
+    ) -> None:
+        """
+        Overwrites the measured odometry so the drive's origin becomes
+        ``transformation``. The writes are held together under ``World._world_lock``.
+
+        :param transformation: The desired parent-to-child origin. One given in a frame
+            is expressed in the parent frame first; one given in none is taken to be in
+            it.
+        """
+        if (
+            isinstance(transformation, HomogeneousTransformationMatrix3Dimensional)
+            and transformation.reference_frame is not None
+        ):
+            transformation = self._world.transform(
+                spatial_object=transformation, target_frame=self.parent
+            )
+        local_kinematics = self._calculate_local_kinematics(
+            transformation=transformation
+        )
+        position = local_kinematics.position
+        roll, pitch, yaw = local_kinematics.rotation_matrix.rpy
+        with self._world._world_lock:
+            state = self._world.state
+            state[self.x.id].position = position.x
+            state[self.y.id].position = position.y
+            state[self.z.id].position = position.z
+            state[self.roll.id].position = roll
+            state[self.pitch.id].position = pitch
+            state[self.yaw.id].position = yaw
+            self._world.notify_state_change()
+
+    def update_state(self, *, dt: float) -> None:
+        state = self._world.state
+        for velocity in self.translational_velocity_dofs:
+            state[velocity.id].position = 0
+        heading_velocity_x = state[self.x_velocity.id].velocity
+        heading_velocity_y = state[self.y_velocity.id].velocity
+        yaw = state[self.yaw.id].position
+        state[self.x.id].position += (
+            np.cos(yaw) * heading_velocity_x - np.sin(yaw) * heading_velocity_y
+        ) * dt
+        state[self.y.id].position += (
+            np.sin(yaw) * heading_velocity_x + np.cos(yaw) * heading_velocity_y
+        ) * dt
+        state[self.z.id].position += state[self.z_velocity.id].velocity * dt

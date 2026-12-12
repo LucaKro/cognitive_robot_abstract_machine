@@ -1,6 +1,7 @@
 """
-Tasks moving the base a drive carries along the floor and about the vertical, relative
-to the parent of that drive, and the nodes putting the base of a robot at a pose.
+Tasks moving the base a drive carries along the floor or through the air and about the
+vertical, relative to the parent of that drive, and the nodes putting the base of a
+robot at a pose.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from typing_extensions import Any, Self
 
 import krrood.symbolic_math.symbolic_math as sm
 from cramph.composites import Parallel, Sequence
+from krrood.patterns.classproperty import classproperty
 from cramph.node import (
     CompositeNode,
     FailsOnObservingFalse,
@@ -48,7 +50,10 @@ from krrood_spatial_math.spatial_types import (
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, MobileBase
-from semantic_digital_twin.world_description.connections import DifferentialDrive
+from semantic_digital_twin.world_description.connections import (
+    DifferentialDrive,
+    FlyingDrive,
+)
 from semantic_digital_twin.world_description.world_entity import (
     KinematicStructureEntity,
 )
@@ -133,6 +138,31 @@ class BasePosition(DrivenBaseTask, HasCruiseVelocityParameter):
         parent_V_base_to_goal = parent_P_goal - parent_P_base
         parent_V_base_to_goal.z = 0
         artifacts.error = parent_V_base_to_goal.norm()
+        return artifacts
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class FlyingBasePosition(DrivenBaseTask, HasCruiseVelocityParameter):
+    """
+    Flies the base to the position of :attr:`goal_pose`, height included, with an error
+    in meters.
+    """
+
+    def build_artifacts(self) -> MotionNodeArtifacts:
+        """
+        :return: The artifacts of this task, whose error is the distance between the
+            base and the goal position.
+        """
+        artifacts = MotionNodeArtifacts()
+        parent_P_goal = self.parent_T_goal.position
+        parent_P_base = self.parent_T_base().position
+        artifacts.geometry.add_point_goal_constraints(
+            frame_P_current=parent_P_base,
+            frame_P_goal=parent_P_goal,
+            cruise_velocity=self.cruise_velocity,
+            quadratic_weight=self.weight,
+        )
+        artifacts.error = parent_P_goal.euclidean_distance(other=parent_P_base)
         return artifacts
 
 
@@ -452,6 +482,13 @@ class HolonomicBaseGoal(DrivenBaseGoal):
     The parallel running the position and the orientation task.
     """
 
+    @classproperty
+    def position_task_type(cls) -> type[DrivenBaseTask]:
+        """
+        The task moving the base to the position of the goal pose.
+        """
+        return BasePosition
+
     @property
     def motion(self) -> StatechartNode:
         return self.parallel
@@ -460,10 +497,32 @@ class HolonomicBaseGoal(DrivenBaseGoal):
         self.parallel = Parallel(
             name=f"{self.name}/parallel",
             nodes=[
-                BasePosition(name=f"{self.name}/position", **task_parameters),
+                self.position_task_type(
+                    name=f"{self.name}/position", **task_parameters
+                ),
                 BaseOrientation(name=f"{self.name}/orientation", **task_parameters),
             ],
         )
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class FlyingBaseGoal(HolonomicBaseGoal):
+    """
+    Flies the base to the position of the pose, height included, while turning it about
+    the vertical.
+
+    The tilt of the base is left to the drive, so it never keeps the goal from being
+    reached.
+    """
+
+    mobile_base: MobileBase[FlyingDrive]
+    """
+    The base moved, by the flying drive attaching its robot to its parent.
+    """
+
+    @classproperty
+    def position_task_type(cls) -> type[DrivenBaseTask]:
+        return FlyingBasePosition
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

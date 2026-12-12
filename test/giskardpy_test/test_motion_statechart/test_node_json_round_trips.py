@@ -19,6 +19,8 @@ from giskardpy.motion_statechart.tasks.drive_tasks import (
     BaseOrientation,
     BasePosition,
     BaseTurnTowardsGoalPosition,
+    FlyingBaseGoal,
+    FlyingBasePosition,
     DrivenBaseTask,
 )
 from giskardpy.motion_statechart.tasks.cartesian_tasks import (
@@ -296,6 +298,18 @@ def _cartesian_cases() -> list[NodeRoundTripCase]:
             WorldFixture.PR2_WORLD,
         ),
         NodeRoundTripCase(
+            FlyingBaseGoal,
+            lambda world: [
+                FlyingBaseGoal(
+                    mobile_base=world.get_semantic_annotations_by_type(
+                        semantic_annotation_type=MobileBase
+                    )[0],
+                    goal_pose=_pose(world),
+                )
+            ],
+            WorldFixture.X3_UAV_WORLD,
+        ),
+        NodeRoundTripCase(
             CartesianPoseStraight,
             lambda world: [
                 CartesianPoseStraight(
@@ -394,6 +408,7 @@ def _cartesian_cases() -> list[NodeRoundTripCase]:
             )
             for node_type in [
                 BasePosition,
+                FlyingBasePosition,
                 BaseOrientation,
                 BaseHeading,
                 BaseTurnTowardsGoalPosition,

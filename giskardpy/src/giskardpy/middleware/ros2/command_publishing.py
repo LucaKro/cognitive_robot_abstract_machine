@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing_extensions import Self, TypeVar, Generic, Union
+from typing_extensions import Self, TypeVar, Generic
 
 from control_msgs.msg import MultiDOFCommand
 from geometry_msgs.msg import Twist, TwistStamped
@@ -26,8 +26,7 @@ from giskardpy.middleware.ros2.exceptions import UnknownMinimumVelocityJointErro
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
-    DifferentialDrive,
-    OmniDrive,
+    Drive,
 )
 from semantic_digital_twin.world_description.degree_of_freedom import DegreeOfFreedom
 
@@ -510,7 +509,7 @@ class DriveVelocityCommandPublisher(CommandPublisher):
     Topic the twist is published on.
     """
 
-    connection: Union[OmniDrive, DifferentialDrive]
+    connection: Drive
     """
     The drive connection that is commanded.
     """
@@ -560,31 +559,22 @@ class DriveVelocityCommandPublisher(CommandPublisher):
             )
         self.velocity_reader = StateVelocityReader(
             world=self.world,
-            degrees_of_freedom=self.translation_degrees_of_freedom()
+            degrees_of_freedom=self.connection.translational_velocity_dofs
             + [self.connection.yaw],
         )
         background_node.get_node().get_logger().info(
             f"Created publisher for {self.command_topic}."
         )
 
-    def translation_degrees_of_freedom(self) -> list[DegreeOfFreedom]:
-        """
-        The degrees of freedom the drive can translate along.
-
-        :return: The translation degrees of freedom, in publish order.
-        """
-        if isinstance(self.connection, OmniDrive):
-            return [self.connection.x_velocity, self.connection.y_velocity]
-        return [self.connection.x_velocity]
-
     def publish(self) -> None:
         velocities = self.velocity_reader.velocities()
         linear_velocities = self.minimum_linear_velocity.enforce_on_vector(
             velocities=velocities[:-1]
         )
-        self.twist.linear.x = linear_velocities[0]
-        if len(linear_velocities) > 1:
-            self.twist.linear.y = linear_velocities[1]
+        self.twist.linear.x, self.twist.linear.y, self.twist.linear.z = [
+            *linear_velocities,
+            *[0.0] * (3 - len(linear_velocities)),
+        ]
         self.twist.angular.z = self.minimum_angular_velocity.enforce_on_scalar(
             velocity=velocities[-1]
         )
@@ -593,6 +583,7 @@ class DriveVelocityCommandPublisher(CommandPublisher):
     def stop(self) -> None:
         self.twist.linear.x = 0.0
         self.twist.linear.y = 0.0
+        self.twist.linear.z = 0.0
         self.twist.angular.z = 0.0
         self._publish_twist()
 
