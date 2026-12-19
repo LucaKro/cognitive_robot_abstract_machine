@@ -45,6 +45,7 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 from semantic_digital_twin.collision_checking.collision_variable_managers import (
     ExternalCollisionVariableManager,
 )
+from semantic_digital_twin.collision_checking.exceptions import NoCollisionGroupError
 from semantic_digital_twin.collision_checking.pybullet_collision_detector import (
     BulletCollisionDetector,
 )
@@ -928,6 +929,79 @@ class TestCollisionGroups:
         robot_base_group = external_collisions.get_collision_group(body=robot_base)
         assert obstacle in robot_base_group.bodies
         assert robot_base_group in external_collisions.registered_groups
+
+    def test_root_without_geometry_belongs_to_its_group(self):
+        """
+        The root of a group belongs to it even when it has no collision geometry of its
+        own and is therefore not among its bodies.
+        """
+        world = World()
+        with world.modify_world():
+            root = Body(name=PrefixedName(name="root"))
+            world.add_connection(
+                connection=FixedConnection(
+                    parent=root, child=create_body_with_collision("child")
+                )
+            )
+        consumer = self.MockCollisionGroupConsumer()
+        consumer.update_collision_groups(world=world)
+
+        assert consumer.get_collision_group(body=root).root is root
+
+    def test_body_without_geometry_belongs_to_no_group(self):
+        """
+        A body that is neither the root of a group nor has collision geometry belongs to
+        no group.
+        """
+        world = World()
+        with world.modify_world():
+            root = create_body_with_collision("root")
+            body_without_geometry = Body(name=PrefixedName(name="no_geometry"))
+            world.add_connection(
+                connection=FixedConnection(parent=root, child=body_without_geometry)
+            )
+        consumer = self.MockCollisionGroupConsumer()
+        consumer.update_collision_groups(world=world)
+
+        with pytest.raises(NoCollisionGroupError):
+            consumer.get_collision_group(body=body_without_geometry)
+
+
+# %% comparing collision checks
+
+
+class TestCollisionCheckEquality:
+    """
+    Two collision checks are the same check when they are between the same bodies,
+    whatever their distance.
+    """
+
+    def test_checks_of_the_same_pair_are_equal_whatever_their_distance(self):
+        body_a = create_body_with_collision("a")
+        body_b = create_body_with_collision("b")
+
+        assert CollisionCheck.create_for_bodies_with_collision(
+            body_a=body_a, body_b=body_b, distance=0.1
+        ) == CollisionCheck.create_for_bodies_with_collision(
+            body_a=body_a, body_b=body_b, distance=0.2
+        )
+
+    def test_checks_of_different_pairs_are_not_equal(self):
+        body_a = create_body_with_collision("a")
+
+        assert CollisionCheck.create_for_bodies_with_collision(
+            body_a=body_a, body_b=create_body_with_collision("b")
+        ) != CollisionCheck.create_for_bodies_with_collision(
+            body_a=body_a, body_b=create_body_with_collision("c")
+        )
+
+    def test_check_is_not_equal_to_an_object_of_another_type(self):
+        check = CollisionCheck.create_for_bodies_with_collision(
+            body_a=create_body_with_collision("a"),
+            body_b=create_body_with_collision("b"),
+        )
+
+        assert check != check.bodies()
 
 
 # %% constructing collision checks
