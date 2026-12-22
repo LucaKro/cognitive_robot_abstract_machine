@@ -27,6 +27,7 @@ from coraplex.plans.executors import (
     PlanExecutor,
     SimulatedPlanExecutor,
 )
+from coraplex.plans.plan_transformation import PlanTransformation
 from cramph.visualization import RvizVisualization, WorldVisualization
 from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
@@ -47,7 +48,7 @@ WORLD_FETCH_TIMEOUT_SECONDS = 300
 """
 How long to wait for a controller to serve its world.
 
-Matches giskardpy's own client (``giskardpy/middleware/ros2/giskard_client_executor.py``), which
+Matches giskardpy's own peer (``giskardpy/middleware/ros2/giskard_peer_executor.py``), which
 waits this long for the same race: the world-fetcher server is still parsing the URDF and
 starting up when a shorter budget would expire.
 """
@@ -177,6 +178,12 @@ class RobotDemonstration(ABC):
     collision_avoidance: bool = False
     """
     Whether collision avoidance is added to every motion state chart of this run.
+    """
+
+    plan_adaptations: list[PlanTransformation] | None = None
+    """
+    The plan transformations adapting the plan to how the executor runs it in this
+    run; ``None`` keeps the defaults of :attr:`executor_type`.
     """
 
     event_segmentation: bool = True
@@ -399,6 +406,10 @@ class RobotDemonstration(ABC):
         executor_type = self.executor_type
         if self.simulation is not None:
             executor_type = partial(executor_type, simulation=self.simulation)
+        if self.plan_adaptations is not None:
+            executor_type = partial(
+                executor_type, plan_adaptations=self.plan_adaptations
+            )
         executor = executor_type(
             context=StatechartContext.with_extensions(
                 world=world, extensions=self.build_context_extensions(world=world)
