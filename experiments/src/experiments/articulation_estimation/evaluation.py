@@ -359,7 +359,9 @@ class HandleSpread:
         :param probabilities: The probability of each of ``spreads``, summing to one.
         :return: The normal spread with the mean and covariance of the mixture.
         """
-        points = np.einsum("h,hni->ni", probabilities, [s.points for s in spreads])
+        points = np.einsum(
+            "h,hni->ni", probabilities, [spread.points for spread in spreads]
+        )
         return cls(
             points=points,
             covariances=sum(
@@ -1345,9 +1347,12 @@ class JointEvaluation:
             )
             for prior, probability in [
                 *((belief.prior, self.favored_probability) for belief, _ in beliefs),
-                *(
-                    (prior, (1 - self.favored_probability) / len(alternatives))
-                    for prior in alternatives
+                *zip(
+                    alternatives,
+                    ScrewMotionHypotheses.split_probability_by_kind(
+                        beliefs=alternatives,
+                        probability=1 - self.favored_probability,
+                    ),
                 ),
             ]
         ]

@@ -178,7 +178,7 @@ def test_the_linearized_residuals_cost_what_the_belief_costs(name: str):
     prior = true_belief(motion=motion, direction_degrees=5.0, line=0.05)
     entries = prior.screw_axis_entries + np.array([0.01, -0.02, 0.0, 0.003, 0.0, 0.01])
     child_point = motion.connection_T_child.to_np()[:3, 3]
-    linearized = prior.linearized_residuals(
+    linearized = prior.linearize_residuals(
         screw_axis_entries=entries, child_point=child_point
     )
     assert linearized.cost == pytest.approx(
@@ -196,7 +196,7 @@ def test_a_belief_in_a_hinge_has_a_density_at_an_axis_that_hardly_turns():
     prior = true_belief(motion=motion, direction_degrees=5.0, line=0.05)
     entries = np.array([0.0, 0.0, 1e-6, 1.0, 0.0, 0.0])
 
-    linearized = prior.linearized_residuals(
+    linearized = prior.linearize_residuals(
         screw_axis_entries=entries / np.linalg.norm(entries),
         child_point=motion.connection_T_child.to_np()[:3, 3],
     )

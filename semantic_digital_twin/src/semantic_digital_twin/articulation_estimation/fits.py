@@ -388,9 +388,9 @@ class ScrewMotionParameters:
 
     def copy_with_steps_within_half_a_revolution(self) -> Self:
         """
-        :return: A copy whose child turns by at most half a revolution between
-            consecutive positions, as between consecutive observed poses, each longer
-            step shortened by whole revolutions; it predicts the same orientations.
+        :return: A copy that predicts the same orientations and turns the child by at
+            most half a revolution between consecutive positions, as between
+            consecutive observed poses.
 
         .. warning:: Observations thinned from denser ones can be more than half a
             revolution apart; this then shortens steps that were right.

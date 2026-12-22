@@ -409,7 +409,8 @@ def test_refined_steps_turn_by_less_than_half_a_revolution(
     """
     Consecutive observed poses are less than half a revolution apart, so even from a
     start far off the motion, no step between consecutive refined positions turns the
-    child by more than half a revolution.
+    child by more than half a revolution, and the refined motion explains the poses as
+    well as one refined from the best guess.
     """
     observations = screw_motions()["revolute"].observe(noise=tracker_noise, seed=4)
     best_guess = ScrewMotionParameters.initial_guesses(
@@ -425,11 +426,17 @@ def test_refined_steps_turn_by_less_than_half_a_revolution(
         loss=SoftL1Loss(scale=ScrewMotionParameters.outlier_threshold),
     )
 
-    refined = refinement.refine(
-        parameters=far_off,
-        iteration_count=refinement.screening_iteration_count
-        + refinement.maximum_iteration_count,
+    refined, refined_from_best_guess = (
+        refinement.refine(
+            parameters=start,
+            iteration_count=refinement.screening_iteration_count
+            + refinement.maximum_iteration_count,
+        )
+        for start in (far_off, best_guess)
     )
 
     turns = np.diff(refined.positions) * np.linalg.norm(refined.screw_axis_entries[:3])
     assert np.max(np.abs(turns)) <= np.pi
+    assert refinement.summed_loss(parameters=refined) == pytest.approx(
+        refinement.summed_loss(parameters=refined_from_best_guess), rel=1e-6
+    )
