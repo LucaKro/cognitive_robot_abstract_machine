@@ -409,7 +409,7 @@ class ScrewMotionHypotheses:
         noise: ObservationNoise,
         model_error: ModelError,
         error_correlation: ErrorCorrelation,
-        favored_probability: float = 0.2,
+        favored_probability: float = 0.5,
     ) -> Self:
         """
         :param favored: The belief held, such as a semantic digital twin's.
