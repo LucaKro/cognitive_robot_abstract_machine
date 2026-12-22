@@ -74,7 +74,7 @@ class ErrorCorrelation(ABC):
         """
 
     @abstractmethod
-    def thinned(self, *, stride: int) -> ErrorCorrelation:
+    def convert_to_stride(self, *, stride: int) -> ErrorCorrelation:
         """
         :return: The correlation of the errors of every ``stride``-th observation.
         """
@@ -92,7 +92,7 @@ class EstimatedErrorCorrelation(ErrorCorrelation):
     def correlation_time(self, *, errors: npt.NDArray[np.float64]) -> float:
         return screw_motion_least_squares.correlation_time(errors)
 
-    def thinned(self, *, stride: int) -> Self:
+    def convert_to_stride(self, *, stride: int) -> Self:
         return self
 
 
@@ -124,7 +124,7 @@ class KnownErrorCorrelation(ErrorCorrelation):
         """
         return max(self.correlation_seconds * self.observation_rate, 1.0)
 
-    def thinned(self, *, stride: int) -> Self:
+    def convert_to_stride(self, *, stride: int) -> Self:
         return replace(self, observation_rate=self.observation_rate / stride)
 
     @classmethod
@@ -169,7 +169,9 @@ class ModelError:
             ``stride``: the variance of the errors' long-run mean, tempered the same way.
         """
         ratio = (
-            self.error_correlation.thinned(stride=stride).correlation_observations
+            self.error_correlation.convert_to_stride(
+                stride=stride
+            ).correlation_observations
             / noise_correlation_time
         )
         return ObservationNoise(

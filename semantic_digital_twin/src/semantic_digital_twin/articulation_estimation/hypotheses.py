@@ -275,7 +275,9 @@ class ScrewMotionHypothesis:
                     : len(self.parameters.positions)
                 ]
             )
-        return self.error_correlation.thinned(stride=self.used_stride).correlation_time(
+        return self.error_correlation.convert_to_stride(
+            stride=self.used_stride
+        ).correlation_time(
             errors=motion.standardized_errors(observations=fitted, noise=self.noise)
         )
 
@@ -338,7 +340,7 @@ class ScrewMotionHypothesis:
         position_curvature = np.mean(
             np.sum(linearized_errors.position_jacobians**2, axis=1)
         )
-        prior = self.prior.linearized_residuals(
+        prior = self.prior.linearize_residuals(
             screw_axis_entries=screw_axis_entries,
             child_point=self.used_observations.parent_T_child_stack[0, :3, 3],
         )

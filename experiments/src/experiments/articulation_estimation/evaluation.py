@@ -359,7 +359,9 @@ class HandleSpread:
         :param probabilities: The probability of each of ``spreads``, summing to one.
         :return: The normal spread with the mean and covariance of the mixture.
         """
-        points = np.einsum("h,hni->ni", probabilities, [s.points for s in spreads])
+        points = np.einsum(
+            "h,hni->ni", probabilities, [spread.points for spread in spreads]
+        )
         return cls(
             points=points,
             covariances=sum(

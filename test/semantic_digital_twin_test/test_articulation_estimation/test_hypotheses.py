@@ -170,7 +170,7 @@ def test_an_update_ends_at_a_minimum(tracker_noise: ObservationNoise):
         noise=tracker_noise,
         loss=hypothesis.loss,
         prior=hypothesis.prior,
-        prior_weight=hypothesis.error_correlation.thinned(
+        prior_weight=hypothesis.error_correlation.convert_to_stride(
             stride=hypothesis.used_stride
         ).correlation_time(errors=np.zeros((1, 6))),
     )
