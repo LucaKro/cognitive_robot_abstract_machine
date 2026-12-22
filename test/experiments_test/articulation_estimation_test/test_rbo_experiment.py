@@ -668,6 +668,30 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
 
 
 # %% How sure a fit is
+def test_an_unobserved_orientation_spreads_the_handle_by_its_finite_scale():
+    """
+    An orientation the tracker does not observe spreads the handle as one known to the
+    scale an unobserved orientation counts as.
+    """
+    poses = np.tile(np.eye(4), (2, 1, 1))
+    observed = [0.005, 0.005]
+
+    unobserved, scaled = (
+        SpreadCoverage.tracker_covariance(
+            poses=poses,
+            start_pose=np.eye(4),
+            handle=HandlePoint(point=np.array([0.0, 0.3, 0.0])),
+            noise=ObservationNoise(
+                position_standard_deviation=0.001,
+                orientation_standard_deviations=np.array([*observed, deviation]),
+            ),
+        )
+        for deviation in (np.inf, ObservationNoise.unobserved_orientation_scale)
+    )
+
+    assert_allclose(unobserved, scaled)
+
+
 @pytest.mark.parametrize("correlation", [0.0, 0.8])
 def test_still_stretch_correlation_of_autoregressive_noise(correlation: float):
     r"""

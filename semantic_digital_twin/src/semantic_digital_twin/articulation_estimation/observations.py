@@ -175,7 +175,7 @@ class ObservationNoise:
     def unobserved_orientation_scale(cls) -> float:
         """
         The standard deviation in radians an unobserved orientation counts as in
-        :attr:`exponential_coordinate_standard_deviations`.
+        :attr:`finite_orientation_standard_deviations`.
         """
         return 1.0
 
@@ -203,22 +203,28 @@ class ObservationNoise:
         ).reshape(-1, 6)
 
     @property
+    def finite_orientation_standard_deviations(self) -> npt.NDArray[np.float64]:
+        """
+        The :attr:`orientation_standard_deviations`, an unobserved one counting as
+        :attr:`unobserved_orientation_scale`, shape (3,).
+        """
+        return np.where(
+            np.isfinite(self.orientation_standard_deviations),
+            self.orientation_standard_deviations,
+            self.unobserved_orientation_scale,
+        )
+
+    @property
     def exponential_coordinate_standard_deviations(self) -> npt.NDArray[np.float64]:
         """
         The standard deviations in the order of the exponential coordinates of a
-        displacement in the parent frame: three times the largest orientation standard
-        deviation, an unobserved one counting as :attr:`unobserved_orientation_scale`,
-        for the rotation vector, then three times that of the position.
+        displacement in the parent frame: three times the largest of
+        :attr:`finite_orientation_standard_deviations` for the rotation vector, then
+        three times that of the position.
         """
         return np.repeat(
             [
-                np.max(
-                    np.where(
-                        np.isfinite(self.orientation_standard_deviations),
-                        self.orientation_standard_deviations,
-                        self.unobserved_orientation_scale,
-                    )
-                ),
+                np.max(self.finite_orientation_standard_deviations),
                 self.position_standard_deviation,
             ],
             3,

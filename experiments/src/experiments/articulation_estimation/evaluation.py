@@ -500,7 +500,7 @@ class SpreadCoverage:
             lever = skew_symmetric_matrices(rotations @ handle.point)
             orientation_covariance = (
                 rotations
-                @ np.diag(noise.orientation_standard_deviations**2)
+                @ np.diag(noise.finite_orientation_standard_deviations**2)
                 @ np.swapaxes(rotations, 1, 2)
             )
             return noise.position_standard_deviation**2 * np.eye(
