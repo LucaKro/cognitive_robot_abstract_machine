@@ -197,80 +197,81 @@ whole motion: a single belief is only safe among alternatives the observations c
 [Competing beliefs](articulation_estimation.md#competing-beliefs) make a belief safe. Each set holds one
 of the beliefs above, favored at even odds against all alternatives together, and as alternatives the
 twelve hinges along the edges of the box around the part's mesh and the three slides along its axes, the
-rest of the odds shared equally. Their spreads are how far the nearest edge or axis lies from the
-joints: 3.9° and 1.75 cm for hinges, 3.6° for slides. Every hypothesis counts its belief as much as the
-motion capture's correlation time at the stride it fits, 0.2 s, and weighs the errors by the tracker's
-noise together with `RBODataset.model_error`, how far the joints stray from a screw. It is measured on
-the errors of fits of whole motions of at least 4 s, a median of 0.96 mm and 13 mrad per axis that stay
-correlated for about 0.45 s. A fit absorbs part of any error into its axis and its positions, so these
-errors understate the error that made them: simulated on the fitted motions with the tracker's noise, an
-error of 1.05 mm and 14 mrad per axis whose correlation decays over about 0.7 s leaves errors as large
-and as long correlated as the recorded ones. One model error serves both kinds, as the hypotheses'
-evidence only compares under one weighting. The set is updated every 10 observations, at 10 Hz, as the
-motion arrives, and its most probable hypothesis predicts the handle from the latest observation. The
-distance, median [90th percentile] and the share more than 5 cm off, with the favored belief alone and
-in its set, then how often the set's most probable hypothesis is of the right kind and the favored
-belief's median probability, at 10 %, 25 % and 50 % of the excursion:
+rest of the odds shared equally by the two kinds and then by the alternatives of a kind. Their spreads
+are how far the nearest edge or axis lies from the joints: 3.9° and 1.75 cm for hinges, 3.6° for slides.
+Every hypothesis counts its belief as much as the motion capture's correlation time at the stride it
+fits, 0.2 s, and weighs the errors by the tracker's noise together with `RBODataset.model_error`, how far
+the joints stray from a screw. It is measured on the errors of fits of whole motions of at least 4 s, a
+median of 0.96 mm and 13 mrad per axis that stay correlated for about 0.45 s. A fit absorbs part of any
+error into its axis and its positions, so these errors understate the error that made them: simulated on
+the fitted motions with the tracker's noise, an error of 1.05 mm and 14 mrad per axis whose correlation
+decays over about 0.7 s leaves errors as large and as long correlated as the recorded ones. One model
+error serves both kinds, as the hypotheses' evidence only compares under one weighting. The set is
+updated every 10 observations, at 10 Hz, as the motion arrives, and its most probable hypothesis predicts
+the handle from the latest observation. The distance, median [90th percentile] and the share more than 5
+cm off, with the favored belief alone and in its set, then how often the set's most probable hypothesis
+is of the right kind and the favored belief's median probability, at 10 %, 25 % and 50 % of the
+excursion:
 
 | Favored belief | | 10 % | 25 % | 50 % |
 | --- | --- | --- | --- | --- |
 | Revolute, none | | 1.91 cm [9.0 cm] 24 % | 0.94 cm [4.5 cm] 9 % | 0.56 cm [1.9 cm] 6 % |
 | from another recording | alone | 0.64 cm [4.9 cm] 10 % | 0.61 cm [2.2 cm] 4 % | 0.45 cm [1.4 cm] 1 % |
-| | set | 0.56 cm [1.9 cm] 6 % | 0.52 cm [1.6 cm] 3 % | 0.45 cm [1.3 cm] 1 % |
-| | kind, probability | 98 %, 0.92 | 99 %, 0.99 | 100 %, 1.00 |
+| | set | 0.55 cm [1.7 cm] 6 % | 0.52 cm [1.6 cm] 3 % | 0.45 cm [1.3 cm] 1 % |
+| | kind, probability | 99 %, 0.95 | 99 %, 0.99 | 100 %, 1.00 |
 | off, 5° and 2 cm | alone | 1.36 cm [5.2 cm] 11 % | 0.84 cm [2.6 cm] 4 % | 0.52 cm [1.3 cm] 1 % |
-| | set | 1.46 cm [4.6 cm] 7 % | 1.11 cm [2.8 cm] 3 % | 0.77 cm [1.7 cm] 1 % |
-| | kind, probability | 98 %, 0.90 | 99 %, 0.91 | 100 %, 0.60 |
+| | set | 1.44 cm [4.6 cm] 7 % | 1.10 cm [2.8 cm] 3 % | 0.78 cm [1.6 cm] 1 % |
+| | kind, probability | 99 %, 0.94 | 99 %, 0.95 | 100 %, 0.69 |
 | off, 10° and 5 cm | alone | 2.43 cm [7.7 cm] 22 % | 1.15 cm [3.7 cm] 5 % | 0.63 cm [1.5 cm] 2 % |
-| | set | 2.29 cm [6.9 cm] 20 % | 1.22 cm [4.1 cm] 7 % | 0.73 cm [2.3 cm] 2 % |
-| | kind, probability | 98 %, 0.66 | 99 %, 0.01 | 100 %, 0.00 |
+| | set | 2.32 cm [6.9 cm] 20 % | 1.22 cm [4.1 cm] 7 % | 0.73 cm [2.4 cm] 2 % |
+| | kind, probability | 99 %, 0.76 | 99 %, 0.01 | 100 %, 0.00 |
 | off, 20° and 10 cm | alone | 3.97 cm [11.1 cm] 39 % | 1.34 cm [5.1 cm] 10 % | 0.63 cm [1.6 cm] 2 % |
-| | set | 2.41 cm [12.7 cm] 29 % | 1.26 cm [5.4 cm] 12 % | 0.73 cm [2.8 cm] 3 % |
-| | kind, probability | 94 %, 0.09 | 98 %, 0.00 | 100 %, 0.00 |
+| | set | 2.47 cm [12.5 cm] 28 % | 1.26 cm [5.9 cm] 12 % | 0.72 cm [2.8 cm] 3 % |
+| | kind, probability | 96 %, 0.14 | 98 %, 0.00 | 100 %, 0.00 |
 | wrong kind | alone | 6.99 cm [22.7 cm] 63 % | 1.90 cm [11.7 cm] 26 % | 0.72 cm [2.5 cm] 5 % |
-| | set | 3.50 cm [16.1 cm] 39 % | 1.29 cm [7.3 cm] 16 % | 0.73 cm [3.0 cm] 4 % |
-| | kind, probability | 58 %, 0.15 | 88 %, 0.00 | 96 %, 0.00 |
+| | set | 2.30 cm [14.3 cm] 34 % | 1.26 cm [7.2 cm] 15 % | 0.73 cm [3.0 cm] 4 % |
+| | kind, probability | 69 %, 0.06 | 90 %, 0.00 | 97 %, 0.00 |
 | Prismatic, none | | 2.62 cm [12.4 cm] 30 % | 1.88 cm [9.0 cm] 21 % | 0.94 cm [6.5 cm] 15 % |
 | from another recording | alone | 0.82 cm [3.7 cm] 7 % | 0.65 cm [2.0 cm] 6 % | 0.47 cm [2.4 cm] 6 % |
-| | set | 0.69 cm [2.9 cm] 4 % | 0.48 cm [1.8 cm] 6 % | 0.44 cm [1.7 cm] 2 % |
-| | kind, probability | 89 %, 0.92 | 96 %, 0.95 | 99 %, 0.96 |
+| | set | 0.80 cm [3.2 cm] 6 % | 0.48 cm [1.8 cm] 6 % | 0.44 cm [1.7 cm] 2 % |
+| | kind, probability | 89 %, 0.82 | 96 %, 0.88 | 99 %, 0.90 |
 | off, 5° | alone | 0.95 cm [3.9 cm] 8 % | 0.68 cm [2.1 cm] 6 % | 0.47 cm [2.4 cm] 6 % |
-| | set | 1.02 cm [3.3 cm] 4 % | 0.70 cm [1.9 cm] 5 % | 0.54 cm [1.7 cm] 2 % |
-| | kind, probability | 89 %, 0.90 | 96 %, 0.92 | 99 %, 0.90 |
+| | set | 1.02 cm [3.2 cm] 5 % | 0.68 cm [1.8 cm] 5 % | 0.52 cm [1.6 cm] 2 % |
+| | kind, probability | 89 %, 0.79 | 96 %, 0.82 | 99 %, 0.79 |
 | off, 10° | alone | 1.36 cm [4.0 cm] 6 % | 0.73 cm [2.0 cm] 6 % | 0.48 cm [2.4 cm] 6 % |
-| | set | 1.38 cm [3.7 cm] 5 % | 0.95 cm [2.3 cm] 5 % | 0.68 cm [1.9 cm] 2 % |
-| | kind, probability | 89 %, 0.87 | 96 %, 0.84 | 99 %, 0.51 |
+| | set | 1.40 cm [3.7 cm] 6 % | 0.93 cm [2.3 cm] 5 % | 0.57 cm [1.9 cm] 2 % |
+| | kind, probability | 88 %, 0.73 | 96 %, 0.68 | 99 %, 0.29 |
 | off, 20° | alone | 1.76 cm [5.2 cm] 11 % | 0.83 cm [2.6 cm] 6 % | 0.48 cm [2.5 cm] 6 % |
-| | set | 1.74 cm [5.1 cm] 11 % | 0.88 cm [3.2 cm] 5 % | 0.55 cm [1.9 cm] 2 % |
-| | kind, probability | 90 %, 0.79 | 96 %, 0.09 | 99 %, 0.00 |
+| | set | 1.56 cm [5.2 cm] 13 % | 0.85 cm [3.1 cm] 5 % | 0.54 cm [1.7 cm] 2 % |
+| | kind, probability | 89 %, 0.61 | 96 %, 0.04 | 99 %, 0.00 |
 | wrong kind | alone | 3.59 cm [13.2 cm] 38 % | 3.33 cm [10.4 cm] 33 % | 2.36 cm [6.8 cm] 17 % |
-| | set | 1.34 cm [6.7 cm] 15 % | 0.74 cm [3.8 cm] 7 % | 0.52 cm [1.8 cm] 2 % |
-| | kind, probability | 65 %, 0.04 | 91 %, 0.00 | 98 %, 0.00 |
+| | set | 1.49 cm [7.1 cm] 16 % | 0.74 cm [3.8 cm] 7 % | 0.52 cm [1.8 cm] 2 % |
+| | kind, probability | 61 %, 0.06 | 90 %, 0.00 | 98 %, 0.00 |
 
-A set gives up a belief the observations contradict: one of the wrong kind ends with a probability
-near zero by a quarter of the excursion, one 20° off by half, and the set predicts the handle from its
-alternatives, the wrong kind's 6.99 cm for hinges becoming 3.50 cm and 3.59 cm for slides 1.34 cm at a
-tenth of the excursion. A right belief does better in its set than alone: 0.56 cm instead of 0.64 cm for
-hinges and 0.69 cm instead of 0.82 cm for slides at a tenth of the excursion, with a shorter tail.
+A set gives up a belief the observations contradict: one of the wrong kind ends with a probability near
+zero by a quarter of the excursion, one 20° off by half, and the set predicts the handle from its
+alternatives, the wrong kind's 6.99 cm for hinges becoming 2.30 cm and 3.59 cm for slides 1.49 cm at a
+tenth of the excursion. A right belief does better in its set than alone: 0.55 cm instead of 0.64 cm for
+hinges and 0.80 cm instead of 0.82 cm for slides at a tenth of the excursion, with a shorter tail.
 
-Slides remain the harder kind. The set picks a slide in 89–90 % of them at a tenth of the excursion and
-96 % from a quarter on, and in 65 % at a tenth when it favors a hinge. In the slides where a set favoring
+Slides remain the harder kind. The set picks a slide in 88–89 % of them at a tenth of the excursion and
+96 % from a quarter on, and in 61 % at a tenth when it favors a hinge. In the slides where a set favoring
 the other recording picks a hinge with the tracker's noise alone, the part has turned, as measured on an
 earlier version of the estimator: a median of 2.2° by a tenth of the excursion, against 0.9° for the
 slides it gets right, while the screw of the whole motion turns it only 0.13° over the same distance. The
 early turn is a hand's wobble that later reverts, and an edge hinge of the box reproduces it; over that
 stretch the poses cannot tell the two apart, only a longer or deliberate pull can.
 
-Without the model error, the tracker's noise alone, a set picks a slide in only 65–70 % of the slides at
+Without the model error, the tracker's noise alone, a set picks a slide in only 65–69 % of the slides at
 a tenth and 88–90 % at half of the excursion, as each hypothesis counts the wobble as evidence, and a set
-with a right belief costs 0.81 cm instead of 0.56 cm for hinges and 1.09 cm instead of 0.69 cm for
+with a right belief costs 0.80 cm instead of 0.55 cm for hinges and 1.04 cm instead of 0.80 cm for
 slides. The model error has a price for hinges favored as slides or off: the set gives that belief up
-more slowly, picks a hinge in 58 % of the hinges favored as slides at a tenth of the excursion instead of
-98 %, and its most probable hypothesis predicts their handle 3.50 cm off instead of 1.59 cm. The set
-gives the right kind a median probability of 0.76 there, a mean of 0.63, but is too sure of its picks: of
-those it gives 0.7 to 0.9, 45 % are right, and of those it gives at least 0.9, 76 %. The hypotheses'
-errors weighed by their probabilities are a median 3.64 cm, a bound on the error of their weighed mean,
-and the spread of the mixture holds 69 % of these handles in its 68 % region and 80 % in its 95 % region.
+more slowly, picks a hinge in 69 % of the hinges favored as slides at a tenth of the excursion instead of
+98 %, and its most probable hypothesis predicts their handle 2.30 cm off instead of 1.59 cm. The set
+gives the right kind a median probability of 0.90 there, a mean of 0.73. Of the picks it gives 0.7 to
+0.9, only 49 % are right, but 96 % of those it gives at least 0.9. The hypotheses' errors weighed by
+their probabilities are a median 2.79 cm, a bound on the error of their weighed mean, and the spread of
+the mixture holds 72 % of these handles in its 68 % region and 83 % in its 95 % region.
 
 How well the probabilities are calibrated, as the Brier score of the probability of the joint's true
 kind, at 10 %, 25 % and 50 % of the excursion over all sets (lower is better, zero is a certain right
@@ -280,26 +281,27 @@ hypotheses' handle spreads weighed by their probabilities, each with its kind's
 
 | | Brier score | Revolute, 68 % / 95 % | Prismatic, 68 % / 95 % |
 | --- | --- | --- | --- |
-| model error | 0.090 / 0.029 / 0.008 | 0.76 / 0.86, 0.78 / 0.88, 0.83 / 0.92 | 0.87 / 0.92, 0.95 / 0.97, 0.97 / 0.99 |
-| tracker's noise alone | 0.112 / 0.075 / 0.042 | 0.60 / 0.71, 0.74 / 0.83, 0.82 / 0.90 | 0.71 / 0.74, 0.82 / 0.84, 0.89 / 0.91 |
+| model error | 0.076 / 0.024 / 0.006 | 0.74 / 0.85, 0.78 / 0.87, 0.83 / 0.92 | 0.86 / 0.91, 0.95 / 0.97, 0.97 / 0.99 |
+| tracker's noise alone | 0.113 / 0.075 / 0.042 | 0.60 / 0.71, 0.74 / 0.83, 0.82 / 0.90 | 0.71 / 0.74, 0.82 / 0.84, 0.89 / 0.91 |
 
-Of the sets at least 90 % sure of the kind they pick, the pick is right for 91 %, 98 % and 99 % of the
-slides (461 of 505 at a tenth of the excursion) and 97 %, 99 % and 100 % of the hinges. These shares
-hold for this experiment's mix of favored beliefs, four of five of the right kind. By the favored
-belief, which does not depend on the mix:
+Of the sets at least 90 % sure of the kind they pick, the pick is right for 97.6 % at a tenth of the
+excursion, 99.2 % at a quarter and 99.7 % at half: 94 %, 99 % and 99 % of the slides (420 of 449 at a
+tenth) and 99 %, 99 % and 100 % of the hinges (1,028 of 1,034). These shares hold for this experiment's
+mix of favored beliefs, four of five of the right kind. By the favored belief, which does not depend on
+the mix:
 
 | Favored belief | Revolute | Prismatic |
 | --- | --- | --- |
-| from another recording | 100 / 100 / 100 % (222 at 10 %) | 93 / 99 / 99 % (117) |
-| off, all three offsets | 100 / 99 / 100 % (611) | 94 / 98 / 99 % (340) |
-| wrong kind | 76 / 96 / 99 % (135) | 71 / 96 / 99 % (48) |
+| from another recording | 100 / 100 / 100 % (235 at 10 %) | 96 / 99 / 99 % (102) |
+| off, all three offsets | 100 / 99 / 100 % (666) | 96 / 99 / 99 % (293) |
+| wrong kind | 96 / 99 / 100 % (133) | 74 / 97 / 99 % (54) |
 
 ```{warning}
-The set is still too sure at the start. At a tenth of the excursion it picks the wrong kind for 9 % of
-the slides and 3 % of the hinges it is at least 90 % sure of, for a quarter of both when the favored
-belief is of the wrong kind. Its spread is too narrow there too: the 95 % region holds 86 % of the
-hinges' handles and 92 % of the slides', and the 68 % region 87 % of the slides', more than it should,
-while their 95 % region holds too few: the slides' errors have heavy tails.
+The set is still too sure at the start when a slide is favored as a hinge: at a tenth of the excursion it
+picks the wrong kind for 26 % of those it is at least 90 % sure of, and for 6 % of all slides and 1 % of
+all hinges. Its spread is too narrow there too: the 95 % region holds 85 % of the hinges' handles and 91
+% of the slides', and the 68 % region 86 % of the slides', more than it should, while their 95 % region
+holds too few: the slides' errors have heavy tails.
 ```
 
 A second measurement of the model error disagrees for position. Each motion fitted with a gap of 0.5–4 s
@@ -316,22 +318,24 @@ estimator: a Brier score of 0.122 / 0.061 / 0.022, and right for 56 % of the sli
 90 % sure of at a tenth of the excursion.
 
 Three choices were checked on the recorded evidence of every hypothesis. Splitting the alternatives' odds
-by kind, half to the three slides and half to the twelve hinges, changes how often the set picks the
-right kind by at most 5 points, up for slides and down for hinges, and is not used. Choosing the favored
-belief's odds among 0.1 to 0.9 by the mean handle distance with each object held out picks 0.2 for 11 of
-the 14 objects, 0.3 for two and 0.4 for one. That lowers the distance over the other objects by at most
-0.04 cm from even odds, and changes it for the held-out object by -0.17 cm to 0.37 cm, 1.90 cm over all
-objects either way. Giving the favored belief's kind as much of the odds as the favored beliefs of the
+by kind, half to the three slides and half to the twelve hinges, is what the sets do: shared equally
+among all alternatives, listing more hinges than slides made a hinge four times as probable, and the sets
+at least 90 % sure at a tenth of the excursion were right 94.3 % instead of 97.6 % of the time, with a
+Brier score of 0.088 instead of 0.076. Choosing the favored belief's odds among 0.1 to 0.9 by the mean
+handle distance with each object held out picks 0.1, the lowest tried, for all 14 objects. That changes
+the distance for the held-out object by -0.43 cm to 0.61 cm from even odds, 1.83 cm instead of 1.86 cm
+over all objects, and leaves the Brier score at a tenth of the excursion at 0.079 against 0.076, so the
+sets keep even odds. Giving the favored belief's kind as much of the odds as the favored beliefs of the
 other objects are of the right kind, 80 % in this experiment, where four of the five favored beliefs of
-each motion are, leaves the sets at least 90 % sure right about as often over both kinds, 94 % against 95
-% at a tenth of the excursion, and is not used, as that share is set by the experiment's mix and says
-nothing of a real belief's.
+each motion are, leaves the sets at least 90 % sure right about as often, 97 % against 98 % at a tenth of
+the excursion, and is not used, as that share is set by the experiment's mix and says nothing of a real
+belief's.
 
-The odds the set does use depend on the alternatives as well: as the favored belief's even odds are
-shared with twelve hinges and three slides, a favored hinge's kind starts at 90 % and a favored slide's
-at 60 %. That split is set by how many alternatives of each kind the part's box offers, not measured,
-the same objection as against the odds above; it is kept, and the probabilities early in a motion carry
-it.
+The odds the set does use give the favored belief's kind a head start: its even odds and its kind's half
+of the rest make that kind 75 % probable before the first observation, a hinge's as much as a slide's.
+That no longer depends on how many alternatives of each kind the part's box offers, but it is a choice,
+not a measurement of how often a twin's belief is of the right kind, and the probabilities early in a
+motion carry it.
 
 An update of a set of 16 took a median of 34 ms, 51 ms at the 90th percentile, 80 ms at the 99th and at
 most 180 ms, with three motions running at once on a 4-core machine; 0.2 % of the updates took longer
