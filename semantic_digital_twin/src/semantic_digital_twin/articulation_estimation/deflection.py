@@ -33,8 +33,9 @@ from semantic_digital_twin.articulation_estimation.uncertainty import (
 @dataclass(kw_only=True)
 class GraspCompliance:
     """
-    How far a grasp gives under a wrench: a linear spring between the gripper and the
-    handle behind a dead band, the play, that a force takes up along its direction.
+    How far a grasp gives under a wrench: linear springs between the gripper and the
+    handle, those against turning along the gripper's axes, where its fingers give, and
+    those against a force behind a dead band, the play, taken up along the force.
     """
 
     translational_stiffness: float

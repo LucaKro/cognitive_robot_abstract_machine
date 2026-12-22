@@ -139,6 +139,10 @@ error correlation a hypothesis weighs them by; how far the joint itself strays f
 joint's own `ModelError`, stated as for any other source. The kinematic poses alone echo what the robot
 was commanded to do, so a door the robot pushes along a straight line looks like a slide in them.
 
+The correction is as good as the stiffnesses it is given. In a simulated door pushed straight for 14 cm,
+a stiffness within 30 % of the true one still shows the hinge, while one twice the true one leaves half
+the deflection in, and most such pushes look like a slide again.
+
 A force bias that stays the same for a whole run offsets every pose alike. The fit absorbs it exactly:
 the axis line moves by the bias over the grasp's stiffness and the evidence stays as it is, so the
 line is uncertain by `axis_line_offset_standard_deviation` besides its covariance. A torque bias that

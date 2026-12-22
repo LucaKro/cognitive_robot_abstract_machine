@@ -47,14 +47,18 @@ from .test_priors import angle_between, slide_along
 
 # %% Helpers
 def compliance(
-    *, translational_stiffness: float = 500.0, play: float = 0.0
+    *,
+    translational_stiffness: float = 500.0,
+    rotational_stiffnesses: tuple[float, float, float] = (20.0, 20.0, 0.0),
+    play: float = 0.0,
 ) -> GraspCompliance:
     """
-    :return: A grasp stiff about its x and y axes and free about its z axis.
+    :return: A grasp, unless stated otherwise as stiff about its x as about its y axis and
+        free about its z axis.
     """
     return GraspCompliance(
         translational_stiffness=translational_stiffness,
-        rotational_stiffnesses=np.array([20.0, 20.0, 0.0]),
+        rotational_stiffnesses=np.array(rotational_stiffnesses),
         play=play,
     )
 
@@ -166,8 +170,8 @@ def deflected_grippers(
 ) -> PoseObservations:
     """
     :return: Where the gripper is while it holds each handle pose with the wrench of
-        the same index through a linear spring of ``grasp``, its play taken up along
-        the force.
+        the same index through the linear springs of ``grasp``, those against turning
+        along the gripper's axes, its play taken up along the force.
     """
     stack = handle_poses.copy()
     force_magnitudes = np.linalg.norm(wrenches.forces, axis=1, keepdims=True)
@@ -175,13 +179,17 @@ def deflected_grippers(
         wrenches.forces / grasp.translational_stiffness
         + grasp.play * wrenches.forces / force_magnitudes
     )
-    torques_in_handle = np.einsum(
-        "nji,nj->ni", handle_poses[:, :3, :3], wrenches.torques
-    )
     stiff = grasp.rotational_stiffnesses > 0.0
-    turns = np.zeros_like(torques_in_handle)
-    turns[:, stiff] = torques_in_handle[:, stiff] / grasp.rotational_stiffnesses[stiff]
-    stack[:, :3, :3] = handle_poses[:, :3, :3] @ Rotation.from_rotvec(turns).as_matrix()
+    # the springs lie along the gripper's axes, which the deflection itself turns
+    for _ in range(20):
+        torques_in_gripper = np.einsum("nji,nj->ni", stack[:, :3, :3], wrenches.torques)
+        turns = np.zeros_like(torques_in_gripper)
+        turns[:, stiff] = (
+            torques_in_gripper[:, stiff] / grasp.rotational_stiffnesses[stiff]
+        )
+        stack[:, :3, :3] = (
+            handle_poses[:, :3, :3] @ Rotation.from_rotvec(turns).as_matrix()
+        )
     return PoseObservations(parent_T_child_stack=stack)
 
 
@@ -350,14 +358,21 @@ def door_against_a_slide(
 
 
 # %% Exact recovery
+@pytest.mark.parametrize(
+    "rotational_stiffnesses",
+    [(20.0, 20.0, 0.0), (10.0, 40.0, 0.0), (10.0, 40.0, 25.0)],
+    ids=["free about z", "unequal and free about z", "unequal"],
+)
 @pytest.mark.parametrize("handle_poses", [door_handle_poses, drawer_handle_poses])
 def test_a_noise_free_linear_spring_is_taken_out_exactly(
     handle_poses: Callable[..., npt.NDArray[np.float64]],
+    rotational_stiffnesses: tuple[float, float, float],
 ):
     """
-    Without errors in the wrench, the corrected observations are the handle's poses.
+    Without errors in the wrench, the corrected observations are the handle's poses,
+    however much stiffer the grasp is about one of the gripper's axes than another.
     """
-    grasp = compliance()
+    grasp = compliance(rotational_stiffnesses=rotational_stiffnesses)
     handle = handle_poses(count=40)
     wrenches = smooth_wrenches(count=40, seed=1)
     corrected = correction(
@@ -393,15 +408,19 @@ def test_the_wrench_on_the_gripper_corrects_with_the_opposite_sign():
 
 
 # %% Self-confirmation
-def test_the_handle_turns_where_the_commanded_gripper_slides():
+@pytest.mark.parametrize(
+    "rotational_stiffnesses", [(20.0, 20.0, 0.0), (10.0, 40.0, 0.0)]
+)
+def test_the_handle_turns_where_the_commanded_gripper_slides(
+    rotational_stiffnesses: tuple[float, float, float],
+):
     """
     A gripper commanded along a straight line while the door holds the handle on its arc
     reports a slide; weighed alike, with the wrench's noise and bias, the corrected
     observations show the hinge where it is.
     """
-    seen = observe_straight_push(
-        true_grasp=compliance(), assumed_grasp=compliance(), seed=2
-    )
+    grasp = compliance(rotational_stiffnesses=rotational_stiffnesses)
+    seen = observe_straight_push(true_grasp=grasp, assumed_grasp=grasp, seed=2)
 
     seen_kinematically = door_against_a_slide(
         observations=seen.kinematic, weighing=seen.corrected
@@ -604,6 +623,35 @@ def test_a_wrong_stiffness_leaves_the_difference_of_the_deflections():
         * wrenches.forces,
         atol=1e-12,
     )
+
+
+def test_the_hinge_survives_a_stiffness_a_third_off_but_not_twice_the_true_one():
+    """
+    Assuming a stiffness within 30 % of the true one still shows the hinge in every
+    push; at twice the true one half the deflection stays, and most pushes show a slide.
+    """
+    probabilities = {
+        factor: [
+            door_against_a_slide(
+                observations=seen.corrected.observations, weighing=seen.corrected
+            ).probabilities[0]
+            for seen in (
+                observe_straight_push(
+                    true_grasp=compliance(),
+                    assumed_grasp=compliance(
+                        translational_stiffness=factor
+                        * compliance().translational_stiffness
+                    ),
+                    seed=seed,
+                )
+                for seed in range(7)
+            )
+        ]
+        for factor in (0.7, 1.3, 2.0)
+    }
+
+    assert min(probabilities[0.7] + probabilities[1.3]) > 0.5
+    assert np.median(probabilities[2.0]) < 0.5
 
 
 # %% Free axis
