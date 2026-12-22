@@ -69,9 +69,10 @@ class PosteriorCurvature:
 
     starting_shift_log_volume: float
     r"""
-    :math:`\log(\lVert\xi\rVert / \sqrt{h})`: how far the pose at position zero moves
-    along the screw axis :math:`\xi`, the change :attr:`observable_directions` leave
-    out, while a position moves by one standard deviation, :math:`1 / \sqrt{h}`.
+    :math:`\frac{1}{2} \log\det(G G^T) - \frac{1}{2} \log h`: the volume of the changes
+    of the pose at position zero that :attr:`observable_directions` leave out, the rows
+    of :math:`G` being :attr:`SharedParameterCovariance.unobservable_pose_twists`, while a
+    position moves by one standard deviation, :math:`1 / \sqrt{h}`.
     """
 
     @property
@@ -86,8 +87,8 @@ class PosteriorCurvature:
     def log_evidence(self) -> float:
         r"""
         The Laplace approximation of the log evidence with the positions profiled out,
-        :math:`-C - \frac{1}{2} \log\det H + \frac{1}{2} \log\det(J_p^T J_p) +
-        \log(\lVert\xi\rVert / \sqrt{h})` for the :attr:`cost` :math:`C`, up to a constant
+        :math:`-C - \frac{1}{2} \log\det H + \frac{1}{2} \log\det(J_p^T J_p)` for the
+        :attr:`cost` :math:`C`, plus :attr:`starting_shift_log_volume`, up to a constant
         all hypotheses share, whatever the unit of length and the parent's origin.
         """
         return (
@@ -358,7 +359,11 @@ class ScrewMotionHypothesis:
             + prior.cost,
             prior_log_normalization=prior.log_normalization,
             starting_shift_log_volume=float(
-                np.log(np.linalg.norm(screw_axis_entries))
+                0.5
+                * np.linalg.slogdet(
+                    covariance.unobservable_pose_twists
+                    @ covariance.unobservable_pose_twists.T
+                )[1]
                 - 0.5 * np.log(position_curvature)
             ),
         )

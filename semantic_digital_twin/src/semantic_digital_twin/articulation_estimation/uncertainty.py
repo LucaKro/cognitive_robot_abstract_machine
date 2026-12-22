@@ -243,27 +243,34 @@ class SharedParameterCovariance:
     """
     The twists of the pose at position zero about the axes of the child whose
     orientation is not observed, shape (k, 6), see
-    :meth:`ObservationNoise.unobserved_rotation_twists`.
+    :meth:`ObservationNoise.compute_unobserved_rotation_twists`.
     """
+
+    @property
+    def unobservable_pose_twists(self) -> npt.NDArray[np.float64]:
+        """
+        The twists of the pose at position zero that change no prediction once the
+        positions follow, shape (1 + k, 6): the screw axis, then the
+        :attr:`unobserved_rotation_twists`.
+        """
+        return np.vstack([self.screw_axis_entries, self.unobserved_rotation_twists])
 
     @property
     def unobservable_directions(self) -> npt.NDArray[np.float64]:
         """
         An orthonormal basis, shape (12, 2 + k), of the changes of the shared numbers that
         change no prediction once the positions follow: moving the pose at position zero
-        along the screw axis while shifting every position back, scaling the screw axis
-        while dividing the positions by the same factor, and each of the
-        :attr:`unobserved_rotation_twists`.
+        by each of the :attr:`unobservable_pose_twists`, and scaling the screw axis while
+        dividing the positions by the same factor.
         """
         zero = np.zeros(6)
         directions = np.column_stack(
             [
-                np.concatenate([self.screw_axis_entries, zero]),
-                np.concatenate([zero, self.screw_axis_entries]),
                 *(
                     np.concatenate([twist, zero])
-                    for twist in self.unobserved_rotation_twists
+                    for twist in self.unobservable_pose_twists
                 ),
+                np.concatenate([zero, self.screw_axis_entries]),
             ]
         )
         return np.linalg.qr(directions)[0]
