@@ -255,8 +255,8 @@ hinges and 0.69 cm instead of 0.82 cm for slides at a tenth of the excursion, wi
 
 Slides remain the harder kind. The set picks a slide in 89–90 % of them at a tenth of the excursion and
 96 % from a quarter on, and in 65 % at a tenth when it favors a hinge. In the slides where a set favoring
-the other recording picks a hinge with the tracker's noise alone, the part has turned, as measured before
-a set shared one error correlation: a median of 2.2° by a tenth of the excursion, against 0.9° for the
+the other recording picks a hinge with the tracker's noise alone, the part has turned, as measured on an
+earlier version of the estimator: a median of 2.2° by a tenth of the excursion, against 0.9° for the
 slides it gets right, while the screw of the whole motion turns it only 0.13° over the same distance. The
 early turn is a hand's wobble that later reverts, and an edge hinge of the box reproduces it; over that
 stretch the poses cannot tell the two apart, only a longer or deliberate pull can.
@@ -311,8 +311,8 @@ low and is not used for orientation. A smooth deviation from a screw over the jo
 of the whole motion absorbs, would explain the difference: in the gaps, the position error at the same
 lag under 1.2 s grows with the handle's travel, and a cubic in the joint value explains a median 14 % of
 the residual variance of the recorded whole-motion fits against 9 % in the simulated ones. Weighing the
-errors by the gap's larger error made the choice of kind worse, measured before a set shared one error
-correlation: a Brier score of 0.122 / 0.061 / 0.022, and right for 56 % of the slides the set is at least
+errors by the gap's larger error made the choice of kind worse, measured on an earlier version of the
+estimator: a Brier score of 0.122 / 0.061 / 0.022, and right for 56 % of the slides the set is at least
 90 % sure of at a tenth of the excursion.
 
 Three choices were checked on the recorded evidence of every hypothesis. Splitting the alternatives' odds
@@ -321,12 +321,11 @@ right kind by at most 5 points, up for slides and down for hinges, and is not us
 belief's odds among 0.1 to 0.9 by the mean handle distance with each object held out picks 0.2 for 11 of
 the 14 objects, 0.3 for two and 0.4 for one. That lowers the distance over the other objects by at most
 0.04 cm from even odds, and changes it for the held-out object by -0.17 cm to 0.37 cm, 1.90 cm over all
-objects either way.
-Giving the favored belief's kind as much of the odds as the favored beliefs of the other objects are of
-the right kind, 80 % in this experiment, where four of the five favored beliefs of each motion are, leaves
-the sets at least 90 % sure right about as often over both kinds, 94 % against 95 % at a tenth of the
-excursion, and is not
-used, as that share is set by the experiment's mix and says nothing of a real belief's.
+objects either way. Giving the favored belief's kind as much of the odds as the favored beliefs of the
+other objects are of the right kind, 80 % in this experiment, where four of the five favored beliefs of
+each motion are, leaves the sets at least 90 % sure right about as often over both kinds, 94 % against 95
+% at a tenth of the excursion, and is not used, as that share is set by the experiment's mix and says
+nothing of a real belief's.
 
 The odds the set does use depend on the alternatives as well: as the favored belief's even odds are
 shared with twelve hinges and three slides, a favored hinge's kind starts at 90 % and a favored slide's
