@@ -248,7 +248,7 @@ def correlation_time(errors: npt.NDArray[np.float64]) -> float:
 
 # %% Predicted poses and their errors
 @njit(cache=True)
-def free_orientation_axis(orientation_deviations: npt.NDArray[np.float64]) -> int:
+def find_free_orientation_axis(orientation_deviations: npt.NDArray[np.float64]) -> int:
     """
     :return: The axis of the child's frame whose orientation standard deviation is
         infinite, or -1 unless exactly one is.
@@ -286,7 +286,7 @@ def write_free_axis_orientation_errors(
 
 
 @njit(cache=True)
-def free_axis_orientation_errors(
+def compute_free_axis_orientation_errors(
     relative_stack: npt.NDArray[np.float64],
     orientation_deviations: npt.NDArray[np.float64],
     free_axis: int,
@@ -351,7 +351,7 @@ def predict_errors(
     and the position and rotation vector errors over their standard deviations into
     ``errors``, shape (n, 6), or :func:`write_free_axis_orientation_errors`'s.
     """
-    free_axis = free_orientation_axis(orientation_deviations)
+    free_axis = find_free_orientation_axis(orientation_deviations)
     coordinates = np.empty(6)
     displacement = np.empty((4, 4))
     pose = np.empty((4, 4))
@@ -440,7 +440,7 @@ def linearize(
     fourth_product = np.empty((3, 3))
     orientation_error = np.empty(3)
     vector = np.empty(3)
-    free_axis = free_orientation_axis(orientation_deviations)
+    free_axis = find_free_orientation_axis(orientation_deviations)
     for index in range(predicted.shape[0]):
         position = positions[index]
         for entry in range(6):

@@ -186,7 +186,7 @@ class ObservationNoise:
         """
         return bool(np.all(np.isfinite(self.orientation_standard_deviations)))
 
-    def unobserved_rotation_twists(
+    def compute_unobserved_rotation_twists(
         self, *, parent_T_child: npt.NDArray[np.float64]
     ) -> npt.NDArray[np.float64]:
         """
@@ -249,13 +249,13 @@ class ObservationNoise:
         relative = Rotation.from_matrix(predicted_stack[:, :3, :3]).inv() * (
             Rotation.from_matrix(observed_stack[:, :3, :3])
         )
-        free_axis = screw_motion_least_squares.free_orientation_axis(
+        free_axis = screw_motion_least_squares.find_free_orientation_axis(
             self.orientation_standard_deviations
         )
         orientation_errors = (
             relative.as_rotvec() / self.orientation_standard_deviations
             if free_axis < 0
-            else screw_motion_least_squares.free_axis_orientation_errors(
+            else screw_motion_least_squares.compute_free_axis_orientation_errors(
                 relative.as_matrix(), self.orientation_standard_deviations, free_axis
             )
         )

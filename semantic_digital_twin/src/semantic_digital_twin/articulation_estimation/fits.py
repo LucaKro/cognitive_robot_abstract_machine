@@ -654,7 +654,7 @@ class ScrewMotionFit:
             loss=loss,
             screw_axis_entries=self.screw_axis.to_np(),
             error_correlation=error_correlation,
-            unobserved_rotation_twists=self.noise.unobserved_rotation_twists(
+            unobserved_rotation_twists=self.noise.compute_unobserved_rotation_twists(
                 parent_T_child=self.reference_parent_T_child
             ),
         )
