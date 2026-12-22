@@ -34,8 +34,8 @@ from ..test_learning.test_tractable_regularization.regularization_circuits impor
 )
 
 torch = pytest.importorskip("torch")
-torch_circuit_parameter_learning = pytest.importorskip(
-    "krrood.probabilistic_models.learning.parameters.torch_circuit_parameter_learning"
+torch_recorded_computation = pytest.importorskip(
+    "krrood.probabilistic_models.torch_recorded_computation"
 )
 torch_expectation_maximization = pytest.importorskip(
     "krrood.probabilistic_models.learning.parameters.expectation_maximization.torch_expectation_maximization"
@@ -94,13 +94,15 @@ def test_a_training_that_records_its_steps_is_freed_without_the_garbage_collecto
     referenced, so that its recorded graphs never wait for a collection.
     """
     np.random.seed(0)
-    host = mixture_of_products_case.circuit(np, BlockEdgeMatrix)
+    host = mixture_of_products_case.circuit(
+        namespace=np, edge_matrix_type=BlockEdgeMatrix
+    )
     namespace = array_namespace(torch.zeros(0))
-    circuit = host.to_namespace(namespace, device=cuda_device)
+    circuit = host.to_namespace(namespace=namespace, device=cuda_device)
     training = torch_expectation_maximization.TorchExpectationMaximization(
         layer=circuit.root, batches_per_update=1, records_cuda_graphs=True
     ).start_training(
-        arguments=(namespace.asarray(host.sample(400), device=cuda_device),),
+        arguments=(namespace.asarray(host.sample(amount=400), device=cuda_device),),
         mini_batches=MiniBatches(
             batch_size=100, seed_sequence=ComparableSeedSequence(entropy=(0,))
         ),
@@ -125,23 +127,23 @@ def test_recording_a_step_survives_a_collection_that_frees_another_recorded_step
     """
     batch = (torch.ones(1024, device=cuda_device),)
 
-    def doubled_sum(*, batch: tuple[torch.Tensor, ...]) -> torch.Tensor:
+    def doubled_sum(*, arguments: tuple[torch.Tensor, ...]) -> torch.Tensor:
         """
-        :return: The sum of the doubled first array of the batch.
+        :return: The sum of the doubled first array of the arguments.
         """
-        return (batch[0] * 2).sum()
+        return (arguments[0] * 2).sum()
 
     recorded_before, recording = (
-        torch_circuit_parameter_learning.RecordedTrainingStep() for _ in range(2)
+        torch_recorded_computation.RecordedComputation() for _ in range(2)
     )
     for recorded_step in (recorded_before, recording):
-        recorded_step.take_on_side_stream(step=doubled_sum, batch=batch)
-    recorded_before.record(step=doubled_sum, batch=batch)
+        recorded_step.compute_on_side_stream(computation=doubled_sum, arguments=batch)
+    recorded_before.record(computation=doubled_sum, arguments=batch)
     referenced_until_recording = [recorded_before]
     del recorded_before
 
     def drop_into_cycle_and_allocate(
-        *, batch: tuple[torch.Tensor, ...]
+        *, arguments: tuple[torch.Tensor, ...]
     ) -> torch.Tensor:
         """
         Move the last reference to the step recorded before into a new reference cycle,
@@ -151,11 +153,11 @@ def test_recording_a_step_survives_a_collection_that_frees_another_recorded_step
         garbage_in_cycle.append(garbage_in_cycle)
         del garbage_in_cycle
         [[] for _ in range(100)]
-        return doubled_sum(batch=batch)
+        return doubled_sum(arguments=arguments)
 
-    recording.record(step=drop_into_cycle_and_allocate, batch=batch)
+    recording.record(computation=drop_into_cycle_and_allocate, arguments=batch)
     recording.graph.replay()
-    assert recording.loss.item() == 2 * batch[0].shape[0]
+    assert recording.result.item() == 2 * batch[0].shape[0]
 
 
 # %% recording a regularized step
@@ -174,7 +176,9 @@ def train_regularized_shared_products(
     """
     case = SharedProductsCase()
     namespace = array_namespace(torch.zeros(0))
-    circuit = case.circuit(namespace=np).to_namespace(namespace, device=device)
+    circuit = case.circuit(namespace=np).to_namespace(
+        namespace=namespace, device=device
+    )
     training = torch_expectation_maximization.TorchExpectationMaximization(
         layer=circuit.root,
         batches_per_update=1,
