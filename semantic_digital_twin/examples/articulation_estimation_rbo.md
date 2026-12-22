@@ -103,7 +103,7 @@ the median for the fit of the whole motion:
 
 ### Time
 
-A fit of a whole motion took a median of 0.19 s and at most 10.7 s, for a motion of 5,631
+A fit of a whole motion took a median of 0.24 s and at most 13.7 s, for a motion of 5,631
 observations, with three fits running at once on a 4-core machine.
 
 ## How sure the fit is
@@ -337,9 +337,10 @@ That no longer depends on how many alternatives of each kind the part's box offe
 not a measurement of how often a twin's belief is of the right kind, and the probabilities early in a
 motion carry it.
 
-An update of a set of 16 took a median of 34 ms, 51 ms at the 90th percentile, 80 ms at the 99th and at
-most 180 ms, with three motions running at once on a 4-core machine; 0.2 % of the updates took longer
-than the 100 ms between two updates at 10 Hz.
+An update of a set of 16 took a median of 43 ms, 64 ms at the 90th percentile, 96 ms at the 99th and at
+most 228 ms, with three motions running at once on a 4-core machine; 0.8 % of the updates took longer
+than the 100 ms between two updates at 10 Hz. Between runs of the same code the machine's speed varied by
+about a quarter.
 
 ## Running it
 
