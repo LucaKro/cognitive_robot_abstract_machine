@@ -1339,9 +1339,12 @@ class JointEvaluation:
             )
             for prior, probability in [
                 *((belief.prior, self.favored_probability) for belief, _ in beliefs),
-                *(
-                    (prior, (1 - self.favored_probability) / len(alternatives))
-                    for prior in alternatives
+                *zip(
+                    alternatives,
+                    ScrewMotionHypotheses.split_probability_by_kind(
+                        beliefs=alternatives,
+                        probability=1 - self.favored_probability,
+                    ),
                 ),
             ]
         ]

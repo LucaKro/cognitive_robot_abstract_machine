@@ -328,6 +328,29 @@ def test_the_favored_belief_and_its_alternatives_share_the_prior_probability(
     )
 
 
+def test_listing_more_beliefs_of_a_kind_does_not_make_it_more_probable():
+    """
+    Two hinges and one slide share a probability so that the hinges together have as
+    much as the slide.
+    """
+    hinges = [
+        hinge_through(
+            point=np.array([distance, 0.0, 0.0]),
+            direction=np.array([0.0, 0.0, 1.0]),
+            direction_degrees=5.0,
+            line=0.05,
+        )
+        for distance in (0.3, 0.6)
+    ]
+    slide = slide_along(direction=np.array([0.0, 1.0, 0.0]), direction_degrees=5.0)
+
+    probabilities = ScrewMotionHypotheses.split_probability_by_kind(
+        beliefs=[*hinges, slide], probability=0.4
+    )
+
+    assert probabilities == pytest.approx([0.1, 0.1, 0.2])
+
+
 def test_every_hypothesis_of_a_set_weighs_the_observations_by_one_correlation_time():
     """
     A door seen through a grasp that does not turn leaves each belief slowly varying
