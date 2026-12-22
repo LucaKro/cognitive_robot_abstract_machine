@@ -28,9 +28,9 @@ from semantic_digital_twin.articulation_estimation.exceptions import (
     MismatchedWrenchCountError,
     TooFewObservationsError,
 )
+from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
 from semantic_digital_twin.articulation_estimation.hypotheses import (
     ScrewMotionHypotheses,
-    ScrewMotionHypothesis,
 )
 from semantic_digital_twin.articulation_estimation.observations import (
     ObservationNoise,
@@ -39,6 +39,7 @@ from semantic_digital_twin.articulation_estimation.observations import (
 from semantic_digital_twin.articulation_estimation.priors import ArticulationPrior
 from semantic_digital_twin.articulation_estimation.uncertainty import (
     KnownErrorCorrelation,
+    ModelError,
 )
 from .test_hypotheses import hinge_through
 from .test_priors import angle_between, slide_along
@@ -86,7 +87,6 @@ def exact_effort() -> EffortError:
         force_noise_standard_deviation=0.0,
         torque_noise_standard_deviation=0.0,
         force_bias_standard_deviation=0.0,
-        torque_bias_standard_deviation=0.0,
         neighbor_count=0,
     )
 
@@ -98,6 +98,38 @@ def exact_kinematics() -> ObservationNoise:
     return ObservationNoise.isotropic(
         position_standard_deviation=0.0, orientation_standard_deviation=0.0
     )
+
+
+def robot_kinematics() -> ObservationNoise:
+    """
+    :return: The noise of a robot arm's kinematics: half a millimeter and a tenth of a
+        degree.
+    """
+    return ObservationNoise.isotropic(
+        position_standard_deviation=0.0005, orientation_standard_deviation=0.002
+    )
+
+
+def noisy_poses(
+    *, poses: npt.NDArray[np.float64], noise: ObservationNoise, seed: int
+) -> npt.NDArray[np.float64]:
+    """
+    :return: ``poses`` with independent errors of ``noise``.
+    """
+    random_numbers = np.random.default_rng(seed)
+    observed = poses.copy()
+    observed[:, :3, 3] += random_numbers.normal(
+        scale=noise.position_standard_deviation, size=(len(poses), 3)
+    )
+    observed[:, :3, :3] = (
+        poses[:, :3, :3]
+        @ Rotation.from_rotvec(
+            random_numbers.normal(
+                scale=noise.orientation_standard_deviations, size=(len(poses), 3)
+            )
+        ).as_matrix()
+    )
+    return observed
 
 
 def door_handle_poses(*, count: int) -> npt.NDArray[np.float64]:
@@ -211,6 +243,78 @@ def gripper_pushed_along_the_door_tangent(
     )
 
 
+@dataclass(kw_only=True)
+class ObservedPush:
+    """
+    A :class:`StraightPush` as a robot without a wrist sensor observes it.
+    """
+
+    kinematic: PoseObservations
+    """
+    The gripper's poses from the kinematics, those the correction keeps.
+    """
+
+    corrected: HandleObservations
+    """
+    The handle's poses with the deflection taken out.
+    """
+
+
+def observe_straight_push(
+    *, true_grasp: GraspCompliance, assumed_grasp: GraspCompliance, seed: int
+) -> ObservedPush:
+    """
+    :param true_grasp: The grasp the door is pushed through.
+    :param assumed_grasp: The grasp the correction assumes.
+    :return: The push of :func:`gripper_pushed_along_the_door_tangent` seen with
+        :func:`robot_kinematics` and wrenches of 1 N and 0.05 Nm noise, 0.3 N and
+        0.01 Nm bias.
+    """
+    count = 150
+    random_numbers = np.random.default_rng(seed)
+    push = gripper_pushed_along_the_door_tangent(count=count, grasp=true_grasp)
+    effort_error = EffortError(
+        force_noise_standard_deviation=1.0,
+        torque_noise_standard_deviation=0.05,
+        force_bias_standard_deviation=0.3,
+        neighbor_count=5,
+    )
+    force_errors, torque_errors = (
+        random_numbers.normal(scale=bias, size=3)
+        + random_numbers.normal(scale=noise, size=(count, 3))
+        for bias, noise in (
+            (
+                effort_error.force_bias_standard_deviation,
+                effort_error.force_noise_standard_deviation,
+            ),
+            (0.01, effort_error.torque_noise_standard_deviation),
+        )
+    )
+    gripper = noisy_poses(
+        poses=push.gripper_poses.parent_T_child_stack,
+        noise=robot_kinematics(),
+        seed=seed,
+    )
+    return ObservedPush(
+        kinematic=PoseObservations(
+            parent_T_child_stack=gripper[
+                effort_error.neighbor_count : count - effort_error.neighbor_count
+            ]
+        ),
+        corrected=correction(
+            grasp=assumed_grasp,
+            effort_error=effort_error,
+            kinematic_noise=robot_kinematics(),
+        ).observe_handle(
+            gripper_poses=PoseObservations(parent_T_child_stack=gripper),
+            wrenches_on_handle=WrenchesOnHandle(
+                forces=push.wrenches.forces + force_errors,
+                torques=push.wrenches.torques + torque_errors,
+            ),
+        ),
+    )
+
+
 def door_hinge() -> ArticulationPrior:
     """
     :return: The belief in the door's true hinge, 5° and 2 cm wide.
@@ -228,8 +332,8 @@ def door_against_a_slide(
 ) -> ScrewMotionHypotheses:
     """
     :return: :func:`door_hinge` at even odds against a slide along the door's first
-        motion, updated with ``observations`` weighed by the noise, model error and
-        correlation of ``weighing``.
+        motion, updated with ``observations`` weighed by the noise and correlation of
+        ``weighing``, of a joint that is an exact screw.
     """
     hypotheses = ScrewMotionHypotheses.from_favored_belief(
         favored=door_hinge(),
@@ -238,7 +342,7 @@ def door_against_a_slide(
             slide_along(direction=np.array([0.0, 1.0, 0.0]), direction_degrees=10.0)
         ],
         noise=weighing.noise,
-        model_error=weighing.model_error,
+        model_error=ModelError.none(),
         error_correlation=weighing.error_correlation,
     )
     hypotheses.update(observations=observations)
@@ -295,76 +399,21 @@ def test_the_handle_turns_where_the_commanded_gripper_slides():
     reports a slide; weighed alike, with the wrench's noise and bias, the corrected
     observations show the hinge where it is.
     """
-    grasp = compliance()
-    effort_error = EffortError(
-        force_noise_standard_deviation=1.0,
-        torque_noise_standard_deviation=0.05,
-        force_bias_standard_deviation=0.3,
-        torque_bias_standard_deviation=0.01,
-        neighbor_count=5,
-    )
-    kinematic_noise = ObservationNoise.isotropic(
-        position_standard_deviation=0.0005, orientation_standard_deviation=0.002
-    )
-    source = correction(
-        grasp=grasp, effort_error=effort_error, kinematic_noise=kinematic_noise
-    )
-    push = gripper_pushed_along_the_door_tangent(count=150, grasp=grasp)
-    wrenches = push.wrenches
-    random_numbers = np.random.default_rng(2)
-    stack = push.gripper_poses.parent_T_child_stack.copy()
-    stack[:, :3, 3] += random_numbers.normal(
-        scale=kinematic_noise.position_standard_deviation, size=(150, 3)
-    )
-    stack[:, :3, :3] = (
-        stack[:, :3, :3]
-        @ Rotation.from_rotvec(
-            random_numbers.normal(
-                scale=kinematic_noise.orientation_standard_deviations, size=(150, 3)
-            )
-        ).as_matrix()
-    )
-    measured = WrenchesOnHandle(
-        forces=wrenches.forces
-        + random_numbers.normal(
-            scale=effort_error.force_bias_standard_deviation, size=3
-        )
-        + random_numbers.normal(
-            scale=effort_error.force_noise_standard_deviation,
-            size=wrenches.forces.shape,
-        ),
-        torques=wrenches.torques
-        + (
-            random_numbers.normal(
-                scale=effort_error.torque_bias_standard_deviation, size=3
-            )
-            + random_numbers.normal(
-                scale=effort_error.torque_noise_standard_deviation,
-                size=wrenches.torques.shape,
-            )
-        )
-        * grasp.stiff_axes,
-    )
-    corrected = source.observe_handle(
-        gripper_poses=PoseObservations(parent_T_child_stack=stack),
-        wrenches_on_handle=measured,
-    )
-    neighbor_count = effort_error.neighbor_count
-    kinematic = PoseObservations(
-        parent_T_child_stack=stack[neighbor_count : len(stack) - neighbor_count]
+    seen = observe_straight_push(
+        true_grasp=compliance(), assumed_grasp=compliance(), seed=2
     )
 
     seen_kinematically = door_against_a_slide(
-        observations=kinematic, weighing=corrected
+        observations=seen.kinematic, weighing=seen.corrected
     )
     seen_corrected = door_against_a_slide(
-        observations=corrected.observations, weighing=corrected
+        observations=seen.corrected.observations, weighing=seen.corrected
     )
 
     assert seen_kinematically.probabilities[0] < 0.01
     assert seen_corrected.probabilities[0] > 0.75
     line = seen_corrected.hypotheses[0].fit.axis_line_estimate(
-        error_correlation=corrected.error_correlation
+        error_correlation=seen.corrected.error_correlation
     )
     belief = door_hinge()
     assert (
@@ -378,7 +427,7 @@ def test_the_handle_turns_where_the_commanded_gripper_slides():
 def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
     """
     Over many runs, the corrected positions scatter about the handle's as the stated
-    noise says within a run, by the stated model error of the bias between runs, and
+    noise says within a run, by the stated offset of the axis line between runs, and
     stay correlated as long as the stated correlation.
     """
     grasp = compliance(play=0.002)
@@ -386,7 +435,6 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
         force_noise_standard_deviation=2.0,
         torque_noise_standard_deviation=0.05,
         force_bias_standard_deviation=0.5,
-        torque_bias_standard_deviation=0.01,
         neighbor_count=4,
     )
     source = correction(
@@ -443,7 +491,7 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
         1.0, rel=0.1
     )
     assert np.std(np.concatenate(run_means)) == pytest.approx(
-        corrected.model_error.standard_deviations.position_standard_deviation,
+        corrected.axis_line_offset_standard_deviation,
         rel=0.15,
     )
     assert np.median(correlation_times) == pytest.approx(
@@ -451,101 +499,60 @@ def test_the_stated_noise_matches_the_spread_of_the_corrected_positions():
     )
 
 
-@pytest.mark.parametrize("share", [0.1, 0.5, 1.0])
-def test_the_bias_offsets_the_mean_of_every_share_of_a_run_alike(share: float):
+def test_a_constant_force_bias_moves_the_axis_line_and_keeps_the_evidence():
     """
-    A hypothesis updated as the motion arrives states the spread of the mean error of
-    the poses it has seen so far as the runs show it, the wrench bias offsetting every
-    pose of a run alike however many have arrived.
+    A force bias offsets every corrected pose alike, which a fit absorbs in where its
+    axis lies: the line moves by the bias over the stiffness, and neither belief gains
+    evidence beyond what its pull on the line gives.
     """
     grasp = compliance()
-    effort_error = EffortError(
-        force_noise_standard_deviation=2.0,
-        torque_noise_standard_deviation=0.0,
-        force_bias_standard_deviation=0.5,
-        torque_bias_standard_deviation=0.0,
-        neighbor_count=4,
-    )
-    kinematic_noise = ObservationNoise.isotropic(
-        position_standard_deviation=0.0005, orientation_standard_deviation=0.002
-    )
     source = correction(
-        grasp=grasp, effort_error=effort_error, kinematic_noise=kinematic_noise
+        grasp=grasp,
+        effort_error=EffortError(
+            force_noise_standard_deviation=1.0,
+            torque_noise_standard_deviation=0.05,
+            force_bias_standard_deviation=1.0,
+        ),
+        kinematic_noise=robot_kinematics(),
     )
-    handle = drawer_handle_poses(count=400)
-    wrenches = smooth_wrenches(count=400, seed=3)
+    handle = noisy_poses(
+        poses=door_handle_poses(count=150), noise=robot_kinematics(), seed=0
+    )
+    wrenches = smooth_wrenches(count=150, seed=3)
     gripper = deflected_grippers(handle_poses=handle, wrenches=wrenches, grasp=grasp)
-    kept = handle[
-        effort_error.neighbor_count : len(handle) - effort_error.neighbor_count
-    ]
-    random_numbers = np.random.default_rng(7)
-    runs = []
-    for _ in range(200):
-        observed = gripper.parent_T_child_stack.copy()
-        observed[:, :3, 3] += random_numbers.normal(
-            scale=kinematic_noise.position_standard_deviation, size=(400, 3)
-        )
-        observed[:, :3, :3] = (
-            observed[:, :3, :3]
-            @ Rotation.from_rotvec(
-                random_numbers.normal(
-                    scale=kinematic_noise.orientation_standard_deviations,
-                    size=(400, 3),
-                )
-            ).as_matrix()
-        )
-        measured = WrenchesOnHandle(
-            forces=wrenches.forces
-            + random_numbers.normal(
-                scale=effort_error.force_bias_standard_deviation, size=3
-            )
-            + random_numbers.normal(
-                scale=effort_error.force_noise_standard_deviation,
-                size=wrenches.forces.shape,
+    force_bias = np.array([1.0, -0.5, 0.0])
+    unbiased, biased = (
+        source.observe_handle(
+            gripper_poses=gripper,
+            wrenches_on_handle=WrenchesOnHandle(
+                forces=wrenches.forces + bias, torques=wrenches.torques
             ),
-            torques=wrenches.torques,
         )
-        runs.append(
-            source.observe_handle(
-                gripper_poses=PoseObservations(parent_T_child_stack=observed),
-                wrenches_on_handle=measured,
-            )
-        )
-    first = runs[0]
-    hypothesis = ScrewMotionHypothesis(
-        prior=slide_along(direction=np.array([1.0, 0.0, 0.0]), direction_degrees=10.0),
-        prior_probability=1.0,
-        noise=first.noise,
-        model_error=first.model_error,
-        error_correlation=first.error_correlation,
+        for bias in (np.zeros(3), force_bias)
     )
-    count = len(kept)
-    for arrived in sorted(
-        {
-            max(int(fraction * count), 10)
-            for fraction in (0.1, 0.5, 1.0)
-            if fraction <= share
-        }
-    ):
-        hypothesis.update(
-            observations=PoseObservations(
-                parent_T_child_stack=first.observations.parent_T_child_stack[:arrived]
-            )
-        )
-    used = slice(0, arrived, hypothesis.used_stride)
-    used_count = len(range(arrived)[used])
-    run_means = [
-        np.mean(
-            run.observations.parent_T_child_stack[used, :3, 3] - kept[used, :3, 3],
-            axis=0,
-        )
-        for run in runs
-    ]
 
-    stated = hypothesis.used_noise.position_standard_deviation * np.sqrt(
-        hypothesis.correlation_time / used_count
+    lines = [
+        ScrewMotionFit.fit(
+            observations=seen.observations, noise=seen.noise
+        ).axis_line_estimate(error_correlation=seen.error_correlation)
+        for seen in (unbiased, biased)
+    ]
+    assert_allclose(lines[1].direction, lines[0].direction, atol=1e-6)
+    assert_allclose(
+        (lines[1].point - lines[0].point)[:2],
+        -force_bias[:2] / grasp.translational_stiffness,
+        atol=1e-6,
     )
-    assert np.std(np.concatenate(run_means)) == pytest.approx(stated, rel=0.15)
+    without_bias, with_bias = (
+        door_against_a_slide(observations=seen.observations, weighing=seen)
+        for seen in (unbiased, biased)
+    )
+    assert without_bias.probabilities[0] > 0.99
+    assert_allclose(
+        [hypothesis.log_evidence for hypothesis in with_bias.hypotheses],
+        [hypothesis.log_evidence for hypothesis in without_bias.hypotheses],
+        atol=0.1,
+    )
 
 
 # %% Play
@@ -610,7 +617,6 @@ def test_the_free_axis_of_the_grasp_is_unobserved():
         force_noise_standard_deviation=1.0,
         torque_noise_standard_deviation=0.04,
         force_bias_standard_deviation=0.0,
-        torque_bias_standard_deviation=0.0,
         neighbor_count=2,
     )
     kinematic_noise = ObservationNoise.isotropic(
@@ -687,7 +693,6 @@ def test_a_negative_neighbor_count_raises():
             force_noise_standard_deviation=0.0,
             torque_noise_standard_deviation=0.0,
             force_bias_standard_deviation=0.0,
-            torque_bias_standard_deviation=0.0,
             neighbor_count=-1,
         )
 
@@ -702,7 +707,6 @@ def test_too_few_poses_to_average_the_wrenches_over_raise(missing_count: int):
         force_noise_standard_deviation=0.0,
         torque_noise_standard_deviation=0.0,
         force_bias_standard_deviation=0.0,
-        torque_bias_standard_deviation=0.0,
         neighbor_count=4,
     )
     required_observation_count = (

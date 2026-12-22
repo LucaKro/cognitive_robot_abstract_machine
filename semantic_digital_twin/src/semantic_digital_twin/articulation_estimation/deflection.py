@@ -25,9 +25,7 @@ from semantic_digital_twin.articulation_estimation.observations import (
     PoseObservations,
 )
 from semantic_digital_twin.articulation_estimation.uncertainty import (
-    ConstantErrorCorrelation,
     KnownErrorCorrelation,
-    ModelError,
 )
 
 
@@ -141,7 +139,7 @@ class WrenchesOnHandle:
 class EffortError:
     """
     How far an estimated wrench lies from the true one: noise that changes with every
-    estimate and a bias the zeroing at the grasp leaves, the same for a whole run.
+    estimate and a force bias the zeroing at the grasp leaves, the same for a whole run.
     """
 
     force_noise_standard_deviation: float
@@ -157,11 +155,6 @@ class EffortError:
     force_bias_standard_deviation: float
     """
     The standard deviation of each component of the force bias of a run, in N.
-    """
-
-    torque_bias_standard_deviation: float
-    """
-    The standard deviation of each component of the torque bias of a run, in Nm.
     """
 
     neighbor_count: int = 0
@@ -209,9 +202,11 @@ class HandleObservations:
     How long :attr:`noise` stays correlated.
     """
 
-    model_error: ModelError
+    axis_line_offset_standard_deviation: float
     """
-    The errors that stay the same for the whole run.
+    How far, in meters, a fit's axis line may lie from the joint's along each axis of
+    the parent, besides its covariance: a constant offset of all poses moves the line
+    with it and leaves the evidence as it is, so no spread of the poses shows it.
     """
 
 
@@ -221,7 +216,12 @@ class DeflectionCorrection:
     Observes a grasped handle as the gripper's kinematic pose less the grasp's
     deflection.
 
-    The wrench's noise spreads each observation; its bias offsets a whole run alike.
+    The wrench's noise spreads each observation. How far the joint itself strays from a
+    screw is not part of the errors stated: weigh the observations with its own
+    :class:`~semantic_digital_twin.articulation_estimation.uncertainty.ModelError`.
+
+    .. warning:: A torque bias that stays the same in the parent frame, and any bias that
+        changes with the arm's posture, bend the observed motion, and nothing states it.
 
     .. note:: Under a force no larger than its noise, the direction the play is taken
         up in is uncertain, an error up to the play that the stated noise leaves out.
@@ -306,7 +306,7 @@ class DeflectionCorrection:
             observations=PoseObservations(parent_T_child_stack=corrected),
             noise=self.noise,
             error_correlation=self.error_correlation,
-            model_error=self.model_error,
+            axis_line_offset_standard_deviation=self.axis_line_offset_standard_deviation,
         )
 
     @property
@@ -355,24 +355,14 @@ class DeflectionCorrection:
         )
 
     @property
-    def model_error(self) -> ModelError:
+    def axis_line_offset_standard_deviation(self) -> float:
         """
-        The deflection the wrench bias implies: one offset every pose of a run shares,
-        however many have arrived.
+        How far the force bias moves every pose of a run alike, and a fit's axis line
+        with them, in meters.
         """
-        return ModelError(
-            standard_deviations=ObservationNoise(
-                position_standard_deviation=(
-                    self.effort_error.force_bias_standard_deviation
-                    / self.compliance.translational_stiffness
-                ),
-                orientation_standard_deviations=self.estimate_rotation_spread(
-                    torque_standard_deviation=(
-                        self.effort_error.torque_bias_standard_deviation
-                    )
-                ),
-            ),
-            error_correlation=ConstantErrorCorrelation(),
+        return (
+            self.effort_error.force_bias_standard_deviation
+            / self.compliance.translational_stiffness
         )
 
     def estimate_rotation_spread(
