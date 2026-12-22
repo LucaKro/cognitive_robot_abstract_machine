@@ -69,9 +69,9 @@ class PosteriorCurvature:
 
     starting_shift_log_volume: float
     r"""
-    :math:`\log(\lVert\xi\rVert / \sqrt{h})`: how far the pose at position zero moves along
-    the screw axis :math:`\xi`, the change :attr:`observable_directions` leave out, while
-    a position moves by one standard deviation, :math:`1 / \sqrt{h}`.
+    :math:`\log(\lVert\xi\rVert / \sqrt{h})`: how far the pose at position zero moves
+    along the screw axis :math:`\xi`, the change :attr:`observable_directions` leave
+    out, while a position moves by one standard deviation, :math:`1 / \sqrt{h}`.
     """
 
     @property
@@ -412,7 +412,7 @@ class ScrewMotionHypotheses:
         """
         :param favored: The belief held, such as a semantic digital twin's.
         :param favored_probability: Its probability before any observation; the
-            alternatives share the rest equally.
+            alternatives share the rest, see :meth:`split_probability_by_kind`.
         :param alternatives: The beliefs it competes with.
         :param noise: The noise the sensor adds to each observation.
         :param model_error: How far the joint strays from any screw motion, the same
@@ -434,13 +434,32 @@ class ScrewMotionHypotheses:
                 )
                 for prior, probability in [
                     (favored, favored_probability),
-                    *(
-                        (alternative, (1 - favored_probability) / len(alternatives))
-                        for alternative in alternatives
+                    *zip(
+                        alternatives,
+                        cls.split_probability_by_kind(
+                            beliefs=alternatives, probability=1 - favored_probability
+                        ),
                     ),
                 ]
             ]
         )
+
+    @classmethod
+    def split_probability_by_kind(
+        cls, *, beliefs: list[ArticulationPrior], probability: float
+    ) -> list[float]:
+        """
+        :param beliefs: Beliefs that the child turns, slides, or some of each.
+        :param probability: What they share.
+        :return: Each belief's part: the two kinds share ``probability`` equally, and the
+            beliefs of a kind share its part equally, so that listing more beliefs of one
+            kind does not make that kind more probable.
+        """
+        revolute = [belief.is_revolute for belief in beliefs]
+        kind_probability = probability / len(set(revolute))
+        return [
+            kind_probability / revolute.count(is_revolute) for is_revolute in revolute
+        ]
 
     def update(self, *, observations: PoseObservations) -> None:
         """
