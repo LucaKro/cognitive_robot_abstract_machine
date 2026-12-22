@@ -12,6 +12,7 @@ from enum import StrEnum
 
 import numpy as np
 import numpy.typing as npt
+import trimesh
 from typing_extensions import Self
 
 from experiments.articulation_estimation.rbo_dataset import JointKind
@@ -159,8 +160,9 @@ class PartBoundingBox:
         """
         :param offsets: The points' offsets from their centre, shape (n, 3).
         :return: The principal axes as rows, by decreasing spread; axes of equal spread,
-            to within :attr:`equal_spread_tolerance`, are the parent frame's axes
-            closest to the span they share, in the parent frame's order.
+            to within :attr:`equal_spread_tolerance`, are the sides of the smallest
+            rectangle around the points in the plane they span, or of the smallest box
+            if all three are equal.
         """
         _, spreads, axes = np.linalg.svd(offsets, full_matrices=False)
         group_starts = 1 + np.flatnonzero(
@@ -170,32 +172,25 @@ class PartBoundingBox:
         )
         return np.vstack(
             [
-                cls.projected_parent_axes(span=group) if len(group) > 1 else group
+                cls.smallest_box_sides(points=offsets @ group.T) @ group
                 for group in np.split(axes, group_starts)
             ]
         )
 
     @classmethod
-    def projected_parent_axes(
-        cls, *, span: npt.NDArray[np.float64]
+    def smallest_box_sides(
+        cls, *, points: npt.NDArray[np.float64]
     ) -> npt.NDArray[np.float64]:
         """
-        :param span: Orthonormal rows that span a subspace of the parent frame.
-        :return: As many orthonormal rows spanning the same subspace, each the parent
-            axis that projects furthest into what is left of it, the first of those
-            that project equally far.
+        :param points: Points of one, two or three coordinates, shape (n, d).
+        :return: The directions of the sides of the smallest box around them, as
+            orthonormal rows, shape (d, d).
         """
-        basis = []
-        for _ in span:
-            projections = np.eye(3) @ span.T @ span
-            for chosen in basis:
-                projections -= np.outer(projections @ chosen, chosen)
-            lengths = np.linalg.norm(projections, axis=1)
-            longest = np.flatnonzero(
-                lengths >= np.max(lengths) * (1.0 - cls.equal_spread_tolerance)
-            )[0]
-            basis.append(projections[longest] / lengths[longest])
-        return np.array(basis)
+        dimension = points.shape[1]
+        if dimension == 1:
+            return np.eye(1)
+        to_box, _ = trimesh.bounds.oriented_bounds(points)
+        return to_box[:dimension, :dimension]
 
     @property
     def edge_hinges(self) -> list[ScrewAxis]:
