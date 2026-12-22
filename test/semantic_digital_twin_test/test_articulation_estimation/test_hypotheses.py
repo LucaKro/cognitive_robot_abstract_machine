@@ -4,8 +4,6 @@ Tests of competing beliefs about a motion, each refit as observations arrive.
 
 from __future__ import annotations
 
-import inspect
-
 # %% Imports
 from dataclasses import replace
 
@@ -172,7 +170,7 @@ def test_an_update_ends_at_a_minimum(tracker_noise: ObservationNoise):
         noise=tracker_noise,
         loss=hypothesis.loss,
         prior=hypothesis.prior,
-        prior_weight=hypothesis.error_correlation.thinned(
+        prior_weight=hypothesis.error_correlation.convert_to_stride(
             stride=hypothesis.used_stride
         ).correlation_time(errors=np.zeros((1, 6))),
     )
@@ -330,18 +328,13 @@ def test_the_favored_belief_and_its_alternatives_share_the_prior_probability(
     )
 
 
-def test_the_favored_belief_is_trusted_at_the_chosen_weight_by_default(
+def test_the_favored_belief_starts_at_even_odds_by_default(
     tracker_noise: ObservationNoise,
 ):
     """
-    Without a stated trust in the favored belief, it starts at the default weight, and
-    the alternatives share the rest equally.
+    Without a stated trust in the favored belief, it is as probable before any
+    observation as all alternatives together.
     """
-    default = (
-        inspect.signature(ScrewMotionHypotheses.from_favored_belief)
-        .parameters["favored_probability"]
-        .default
-    )
     motion = screw_motions()["revolute"]
     beliefs = [
         true_belief(motion=motion, direction_degrees=degrees, line=0.05)
@@ -354,9 +347,33 @@ def test_the_favored_belief_is_trusted_at_the_chosen_weight_by_default(
         model_error=ModelError.none(),
         error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
     )
-    assert [hypothesis.prior_probability for hypothesis in hypotheses.hypotheses] == (
-        pytest.approx([default, (1 - default) / 2, (1 - default) / 2])
+    favored, *alternatives = hypotheses.hypotheses
+    assert favored.prior_probability == pytest.approx(
+        sum(alternative.prior_probability for alternative in alternatives)
     )
+
+
+def test_listing_more_beliefs_of_a_kind_does_not_make_it_more_probable():
+    """
+    Two hinges and one slide share a probability so that the hinges together have as
+    much as the slide.
+    """
+    hinges = [
+        hinge_through(
+            point=np.array([distance, 0.0, 0.0]),
+            direction=np.array([0.0, 0.0, 1.0]),
+            direction_degrees=5.0,
+            line=0.05,
+        )
+        for distance in (0.3, 0.6)
+    ]
+    slide = slide_along(direction=np.array([0.0, 1.0, 0.0]), direction_degrees=5.0)
+
+    probabilities = ScrewMotionHypotheses.split_probability_by_kind(
+        beliefs=[*hinges, slide], probability=0.4
+    )
+
+    assert probabilities == pytest.approx([0.1, 0.1, 0.2])
 
 
 def test_every_hypothesis_of_a_set_weighs_the_observations_by_one_correlation_time():
@@ -435,6 +452,85 @@ def test_a_belief_as_right_but_more_confident_has_more_evidence(
     )
     hypotheses.update(observations=observations)
     assert hypotheses.most_likely is hypotheses.hypotheses[1]
+
+
+# %% Evidence that does not depend on how the poses are written down
+def door_against_a_slide(
+    *, length_unit: float, parent_origin: np.ndarray, unobserved_axes: list[int]
+) -> ScrewMotionHypotheses:
+    """
+    :param length_unit: The unit all lengths are given in, in m.
+    :param parent_origin: The parent's origin from the hinge, in m.
+    :param unobserved_axes: The axes of the handle whose orientation is not observed.
+    :return: The true hinge of a door against a slide along its handle's first motion,
+        updated with the handle turned by 0.08 rad at a radius of 0.5 m.
+    """
+    random_numbers = np.random.default_rng(0)
+    turns = Rotation.from_rotvec(np.outer(np.linspace(0.0, 0.08, 120), [0.0, 0.0, 1.0]))
+    stack = np.tile(np.eye(4), (120, 1, 1))
+    stack[:, :3, :3] = (
+        turns * Rotation.from_rotvec(random_numbers.normal(scale=0.005, size=(120, 3)))
+    ).as_matrix()
+    stack[:, :3, 3] = (
+        turns.apply([0.5, 0.0, 0.0])
+        + random_numbers.normal(scale=0.001, size=(120, 3))
+        - parent_origin
+    ) / length_unit
+    hinge = hinge_through(
+        point=-parent_origin / length_unit,
+        direction=np.array([0.0, 0.0, 1.0]),
+        direction_degrees=4.0,
+        line=0.02 / length_unit,
+    )
+    slide = slide_along(direction=np.array([0.0, 1.0, 0.0]), direction_degrees=4.0)
+    orientation_standard_deviations = np.full(3, 0.005)
+    orientation_standard_deviations[unobserved_axes] = np.inf
+    hypotheses = competing(
+        favored=replace(hinge, pitch_standard_deviation=0.001 / length_unit),
+        alternative=replace(slide, rotation_rate_standard_deviation=0.02 * length_unit),
+        noise=ObservationNoise(
+            position_standard_deviation=0.001 / length_unit,
+            orientation_standard_deviations=orientation_standard_deviations,
+        ),
+    )
+    hypotheses.update(observations=PoseObservations(parent_T_child_stack=stack))
+    return hypotheses
+
+
+@pytest.mark.parametrize("unobserved_axes", [[], [0], [2], [0, 1, 2]])
+@pytest.mark.parametrize(
+    "length_unit, parent_origin",
+    [(0.001, np.zeros(3)), (1.0, np.array([5.0, 0.0, 0.0]))],
+    ids=["millimeters", "another origin"],
+)
+def test_the_odds_do_not_depend_on_the_unit_of_length_or_the_origin(
+    length_unit: float, parent_origin: np.ndarray, unobserved_axes: list[int]
+):
+    """
+    A hinge turns and a slide shifts the pose at position zero, so an evidence that
+    leaves the volume of that motion out favors one of them by the unit of length and by
+    how far the hinge lies from the parent's origin; so does one that leaves out the
+    volume of the turns about unobserved axes.
+    """
+    log_odds = [
+        hinge.log_evidence - slide.log_evidence
+        for hinge, slide in (
+            hypotheses.hypotheses
+            for hypotheses in (
+                door_against_a_slide(
+                    length_unit=1.0,
+                    parent_origin=np.zeros(3),
+                    unobserved_axes=unobserved_axes,
+                ),
+                door_against_a_slide(
+                    length_unit=length_unit,
+                    parent_origin=parent_origin,
+                    unobserved_axes=unobserved_axes,
+                ),
+            )
+        )
+    ]
+    assert log_odds[1] == pytest.approx(log_odds[0], abs=1e-2)
 
 
 # %% The model error and the posterior

@@ -668,6 +668,30 @@ def test_a_tilted_axis_misses_the_handle_by_its_lever():
 
 
 # %% How sure a fit is
+def test_an_unobserved_orientation_spreads_the_handle_by_its_finite_scale():
+    """
+    An orientation the tracker does not observe spreads the handle as one known to the
+    scale an unobserved orientation counts as.
+    """
+    poses = np.tile(np.eye(4), (2, 1, 1))
+    observed = [0.005, 0.005]
+
+    unobserved, scaled = (
+        SpreadCoverage.tracker_covariance(
+            poses=poses,
+            start_pose=np.eye(4),
+            handle=HandlePoint(point=np.array([0.0, 0.3, 0.0])),
+            noise=ObservationNoise(
+                position_standard_deviation=0.001,
+                orientation_standard_deviations=np.array([*observed, deviation]),
+            ),
+        )
+        for deviation in (np.inf, ObservationNoise.unobserved_orientation_scale)
+    )
+
+    assert_allclose(unobserved, scaled)
+
+
 @pytest.mark.parametrize("correlation", [0.0, 0.8])
 def test_still_stretch_correlation_of_autoregressive_noise(correlation: float):
     r"""
@@ -779,14 +803,20 @@ def test_model_error_is_its_floor_at_the_last_fitted_pose_and_grows_with_travel(
 
 
 # %% Beliefs from another recording
+def box_corners(*, size: np.ndarray) -> np.ndarray:
+    """
+    :param size: The box's extent along each axis, shape (3,).
+    :return: Its eight corners, centred at the origin, shape (8, 3).
+    """
+    signs = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
+    return signs * size / 2
+
+
 def unit_cube_box() -> PartBoundingBox:
     """
     :return: The box of the corners of a unit cube centred at the origin.
     """
-    corners = np.array(
-        [[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)]
-    )
-    return PartBoundingBox.from_points(points=corners)
+    return PartBoundingBox.from_points(points=box_corners(size=np.ones(3)))
 
 
 def belief_of(
@@ -808,30 +838,44 @@ def belief_of(
     )
 
 
-def test_a_box_of_equal_spreads_lies_along_the_parent_axes():
+def assert_same_lines(*, axes: np.ndarray, expected: np.ndarray) -> None:
     """
-    A unit cube spreads equally along every direction, so no principal axis is preferred
-    and the box takes the parent frame's axes.
+    Asserts that the unit rows of ``axes`` lie along the lines of the orthonormal rows
+    of ``expected``, in any order and either way.
     """
-    assert_allclose(unit_cube_box().axes, np.eye(3), atol=1e-12)
+    cosines = np.sort(np.abs(axes @ expected.T), axis=1)
+    assert_allclose(cosines, np.tile([0.0, 0.0, 1.0], (3, 1)), atol=1e-9)
 
 
-def test_a_box_of_two_equal_spreads_keeps_its_distinct_axis():
+@pytest.mark.parametrize("turn_degrees", [0.0, 30.0])
+def test_a_box_of_equal_spreads_lies_along_a_cubes_edges(turn_degrees: float):
     """
-    A square bar keeps its long axis, and its two equal cross-section axes take the
-    parent frame's axes in that cross-section.
+    A cube spreads equally along every direction, so only the smallest box around it
+    shows its edges.
     """
-    corners = np.array(
-        [[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-1.5, 1.5)]
-    )
+    turn = Rotation.from_rotvec(np.radians([0.0, turn_degrees, turn_degrees]))
+
+    box = PartBoundingBox.from_points(points=turn.apply(box_corners(size=np.ones(3))))
+
+    assert_same_lines(axes=box.axes, expected=turn.as_matrix().T)
+
+
+@pytest.mark.parametrize("turn_degrees", [0.0, 30.0])
+def test_a_box_of_two_equal_spreads_lies_along_a_square_bars_edges(
+    turn_degrees: float,
+):
+    """
+    A square bar turned about its long axis spreads equally along every direction of its
+    cross-section, and its box turns with it.
+    """
+    turn = Rotation.from_rotvec(np.radians([0.0, 0.0, turn_degrees]))
+    corners = turn.apply(box_corners(size=np.array([1.0, 1.0, 3.0])))
 
     box = PartBoundingBox.from_points(points=corners)
 
-    assert_allclose(
-        np.abs(box.axes),
-        [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-        atol=1e-12,
-    )
+    assert_allclose(np.abs(box.axes[0]), [0.0, 0.0, 1.0], atol=1e-9)
+    assert_same_lines(axes=box.axes, expected=turn.as_matrix().T)
+    assert_allclose(box.upper - box.lower, [3.0, 1.0, 1.0])
 
 
 def test_a_box_gives_a_hinge_on_each_edge_and_a_slide_along_each_axis():

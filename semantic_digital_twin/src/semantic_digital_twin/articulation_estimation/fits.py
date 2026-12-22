@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
-from scipy.spatial.transform import RigidTransform
+from scipy.spatial.transform import RigidTransform, Rotation
 from typing_extensions import TYPE_CHECKING, Self
 
 from krrood.patterns.classproperty import classproperty
@@ -209,19 +209,16 @@ class ScrewMotionParameters:
         """
         :param screw_axis_entries: The screw axis :math:`S` the child is guessed to move
             along.
-        :return: The change of position between consecutive observations: each of
-            :meth:`standardized_steps` projected onto :math:`S` divided by the noise,
-            or, while an orientation axis is unobserved, each step of the child's origin
-            projected onto the velocity :math:`S` moves that origin with.
+        :return: The change of position along :math:`S` that explains each step between
+            consecutive observations best given the noise, shape (n - 1,); zero where
+            the noise hides even half a revolution about :math:`S`.
         """
         if not noise.observes_every_orientation_axis:
-            origins = observations.parent_T_child_stack[:, :3, 3]
-            velocities = screw_axis_entries[3:] + np.cross(
-                screw_axis_entries[:3], origins[:-1]
+            return cls.estimate_partly_observed_steps(
+                observations=observations,
+                noise=noise,
+                screw_axis_entries=screw_axis_entries,
             )
-            return np.einsum(
-                "ij,ij->i", velocities, np.diff(origins, axis=0)
-            ) / np.einsum("ij,ij->i", velocities, velocities)
         standardized_screw_axis = (
             screw_axis_entries / noise.exponential_coordinate_standard_deviations
         )
@@ -229,6 +226,49 @@ class ScrewMotionParameters:
             cls.standardized_steps(observations=observations, noise=noise)
             @ standardized_screw_axis
             / (standardized_screw_axis @ standardized_screw_axis)
+        )
+
+    @classmethod
+    def estimate_partly_observed_steps(
+        cls,
+        *,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        screw_axis_entries: npt.NDArray[np.float64],
+    ) -> npt.NDArray[np.float64]:
+        """
+        :return: The steps of :meth:`estimate_position_steps` from what is observed: the
+            path of the child's origin and its turns about the observed axes.
+        """
+        poses = observations.parent_T_child_stack
+        rotation, translation = np.split(screw_axis_entries, 2)
+        turns = Rotation.from_matrix(
+            observations.displacements_between_observations[:, :3, :3]
+        ).as_rotvec()
+        observed_steps, expected_steps = (
+            np.hstack(
+                [
+                    np.einsum("nji,nj->ni", poses[:-1, :3, :3], turn)
+                    / noise.orientation_standard_deviations,
+                    shift / noise.position_standard_deviation,
+                ]
+            )
+            for turn, shift in (
+                (turns, np.diff(poses[:, :3, 3], axis=0)),
+                (
+                    np.broadcast_to(rotation, turns.shape),
+                    translation + np.cross(rotation, poses[:-1, :3, 3]),
+                ),
+            )
+        )
+        visibility = np.sum(expected_steps**2, axis=1)
+        # the variance of a step is that of two observations, over its visibility
+        is_visible = visibility * np.pi**2 > 2.0 * rotation @ rotation
+        return np.divide(
+            np.sum(observed_steps * expected_steps, axis=1),
+            visibility,
+            out=np.zeros(len(visibility)),
+            where=is_visible,
         )
 
     @classmethod
@@ -388,9 +428,9 @@ class ScrewMotionParameters:
 
     def copy_with_steps_within_half_a_revolution(self) -> Self:
         """
-        :return: A copy whose child turns by at most half a revolution between
-            consecutive positions, as between consecutive observed poses, each longer
-            step shortened by whole revolutions; it predicts the same orientations.
+        :return: A copy that predicts the same orientations and turns the child by at
+            most half a revolution between consecutive positions, as between
+            consecutive observed poses.
 
         .. warning:: Observations thinned from denser ones can be more than half a
             revolution apart; this then shortens steps that were right.
@@ -614,7 +654,7 @@ class ScrewMotionFit:
             loss=loss,
             screw_axis_entries=self.screw_axis.to_np(),
             error_correlation=error_correlation,
-            unobserved_rotation_twists=self.noise.unobserved_rotation_twists(
+            unobserved_rotation_twists=self.noise.compute_unobserved_rotation_twists(
                 parent_T_child=self.reference_parent_T_child
             ),
         )

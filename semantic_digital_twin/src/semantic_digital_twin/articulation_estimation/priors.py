@@ -170,7 +170,7 @@ class ArticulationPrior:
             self.robust_scale,
         )
 
-    def linearized_residuals(
+    def linearize_residuals(
         self,
         *,
         screw_axis_entries: npt.NDArray[np.float64],

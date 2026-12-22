@@ -20,7 +20,10 @@ from krrood.patterns.path_enumeration import PathEnumeration
 from semantic_digital_twin.articulation_estimation.exceptions import (
     InvalidStandardDeviationError,
 )
-from semantic_digital_twin.articulation_estimation.fits import ScrewMotionFit
+from semantic_digital_twin.articulation_estimation.fits import (
+    ScrewMotionFit,
+    ScrewMotionParameters,
+)
 from semantic_digital_twin.articulation_estimation.hypotheses import (
     ScrewMotionHypotheses,
     ScrewMotionHypothesis,
@@ -35,6 +38,9 @@ from semantic_digital_twin.articulation_estimation.uncertainty import (
     EstimatedErrorCorrelation,
     KnownErrorCorrelation,
     ModelError,
+)
+from semantic_digital_twin.articulation_estimation.refinement import (
+    ScrewMotionRefinement,
 )
 from .test_articulation_estimation import screw_motions
 from .test_hypotheses import hinge_through
@@ -126,6 +132,38 @@ def door_seen_through_a_free_grasp(
         np.column_stack([orientation_errors, np.zeros(len(angles))])
     ).as_matrix()
     return PoseObservations(parent_T_child_stack=stack)
+
+
+def lid_poses(
+    *, position_standard_deviation: float, seed: int = 0
+) -> npt.NDArray[np.float64]:
+    """
+    :param position_standard_deviation: The noise of the lid's position, in m.
+    :return: 60 poses of a lid that turns by 1 rad about the vertical through its own
+        origin.
+    """
+    count = 60
+    stack = np.tile(np.eye(4), (count, 1, 1))
+    stack[:, :3, 3] = np.random.default_rng(seed).normal(
+        scale=position_standard_deviation, size=(count, 3)
+    )
+    stack[:, :3, :3] = Rotation.from_rotvec(
+        np.outer(np.linspace(0.0, 1.0, count), [0.0, 0.0, 1.0])
+    ).as_matrix()
+    return stack
+
+
+def free_about_axis(*, free_axis: int) -> ObservationNoise:
+    """
+    :return: A tracker's noise with the orientation about one of the child's axes
+        unobserved.
+    """
+    orientation_standard_deviations = np.full(3, 0.005)
+    orientation_standard_deviations[free_axis] = np.inf
+    return ObservationNoise(
+        position_standard_deviation=0.001,
+        orientation_standard_deviations=orientation_standard_deviations,
+    )
 
 
 def door_hinge() -> ArticulationPrior:
@@ -222,6 +260,10 @@ def test_isotropic_noise_reproduces_the_recorded_fits():
 
 
 def test_isotropic_noise_has_one_standard_deviation_per_axis():
+    """
+    The one orientation standard deviation given holds about each of the child's three
+    axes.
+    """
     orientation_standard_deviation = 0.005
     noise = ObservationNoise.isotropic(
         position_standard_deviation=0.001,
@@ -265,7 +307,8 @@ def test_the_scale_of_an_unobserved_orientation_changes_no_evidence(
 def test_a_rotation_about_an_unobserved_axis_changes_nothing():
     """
     However the child turns about an axis whose orientation is not observed, the fit,
-    its covariance and its evidence stay the same.
+    its covariance and its evidence stay the same, but for how the robust loss weighs an
+    error split between the two other axes: far less than the noise.
     """
     motion = screw_motions()["revolute"]
     noise = ObservationNoise(
@@ -290,14 +333,14 @@ def test_a_rotation_about_an_unobserved_axis_changes_nothing():
     assert_allclose(
         rotated.fit.predicted_parent_T_child_stack[:, :3, 3],
         plain.fit.predicted_parent_T_child_stack[:, :3, 3],
-        atol=1e-7,
+        atol=0.02 * noise.position_standard_deviation,
     )
     assert_allclose(
         rotated.screw_axis_covariance_matrix,
         plain.screw_axis_covariance_matrix,
-        atol=1e-5 * np.abs(plain.screw_axis_covariance_matrix).max(),
+        atol=1e-2 * np.abs(plain.screw_axis_covariance_matrix).max(),
     )
-    assert rotated.log_evidence == pytest.approx(plain.log_evidence, abs=1e-4)
+    assert rotated.log_evidence == pytest.approx(plain.log_evidence, abs=2e-2)
 
 
 def test_a_door_seen_through_a_free_grasp_turns_once_the_free_axis_is_unobserved():
@@ -419,8 +462,61 @@ def test_an_unobserved_axis_never_shrinks_the_covariance_the_noise_implies():
         )
 
 
-@pytest.mark.parametrize("unobserved_axes", [[], [2], [0, 1, 2]])
+@pytest.mark.parametrize("angle", [0.3, 1.0, np.pi / 2])
+@pytest.mark.parametrize(
+    "orientation_standard_deviations",
+    [
+        np.array([0.005, 0.005, np.inf]),
+        np.array([0.003, 0.02, np.inf]),
+        np.array([np.inf, 0.02, 0.003]),
+        np.full(3, np.inf),
+    ],
+    ids=["equal", "unequal", "unequal about x", "all free"],
+)
 def test_turning_the_pose_at_position_zero_about_an_unobserved_axis_changes_nothing(
+    orientation_standard_deviations: npt.NDArray[np.float64], angle: float
+):
+    """
+    Nothing shows how the child is turned about an axis whose orientation is not
+    observed, so a motion with its pose at position zero turned about that axis costs as
+    much and has the same evidence, however unequal the noise about the other axes.
+    """
+    noise = ObservationNoise(
+        position_standard_deviation=0.001,
+        orientation_standard_deviations=orientation_standard_deviations,
+    )
+    hinge = door_against_a_slide(
+        noise=noise,
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        observations=door_seen_through_a_free_grasp(
+            noise=isotropic_tracker_noise(), seed=9
+        ),
+    ).hypotheses[0]
+    refinement = ScrewMotionRefinement(
+        observations=hinge.used_observations, noise=noise, loss=hinge.loss
+    )
+    cost = refinement.summed_loss(parameters=hinge.parameters)
+    log_evidence = hinge.log_evidence
+
+    turn = np.eye(4)
+    turn[:3, :3] = Rotation.from_rotvec(
+        angle * np.eye(3)[np.flatnonzero(np.isinf(orientation_standard_deviations))[0]]
+    ).as_matrix()
+    hinge.parameters = replace(
+        hinge.parameters,
+        reference_parent_T_child=hinge.parameters.reference_parent_T_child @ turn,
+    )
+
+    assert refinement.summed_loss(parameters=hinge.parameters) == pytest.approx(
+        cost, rel=1e-9
+    )
+    assert hinge.posterior_curvature(
+        prior_weight=hinge.correlation_time
+    ).log_evidence == pytest.approx(log_evidence, abs=1e-7)
+
+
+@pytest.mark.parametrize("unobserved_axes", [[], [2], [0, 1, 2]])
+def test_each_unobserved_axis_adds_a_change_no_prediction_shows(
     unobserved_axes: list[int],
 ):
     """
@@ -444,6 +540,64 @@ def test_turning_the_pose_at_position_zero_about_an_unobserved_axis_changes_noth
     unchanged = covariance.unobservable_directions
     assert unchanged.shape[1] == 2 + len(unobserved_axes)
     assert_allclose(unchanged.T @ unchanged, np.eye(unchanged.shape[1]), atol=1e-12)
+
+
+# %% A child turning about its own origin
+@pytest.mark.parametrize(
+    "free_axis, turn_per_step", [(0, 1.0 / 59), (2, 0.0)], ids=["a radius", "its axis"]
+)
+def test_a_lid_grasped_at_its_center_turns_by_what_its_tilt_shows(
+    free_axis: int, turn_per_step: float
+):
+    """
+    A lid that turns about its own origin moves that origin nowhere, so only the tilt of
+    the grasped axis shows its steps, and none show once the grasp is free about the
+    lid's own axis.
+    """
+    steps = ScrewMotionParameters.estimate_position_steps(
+        observations=PoseObservations(
+            parent_T_child_stack=lid_poses(position_standard_deviation=0.0)
+        ),
+        noise=free_about_axis(free_axis=free_axis),
+        screw_axis_entries=door_hinge().screw_axis_entries,
+    )
+    assert_allclose(steps, np.full(59, turn_per_step), atol=1e-12)
+
+
+def test_a_lid_whose_turn_nothing_shows_keeps_finite_probabilities():
+    """
+    Through a grasp free about the lid's own axis its turn shows nowhere, and the
+    beliefs are still weighed.
+    """
+    probabilities = door_against_a_slide(
+        noise=free_about_axis(free_axis=2),
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        observations=PoseObservations(
+            parent_T_child_stack=lid_poses(position_standard_deviation=0.001)
+        ),
+    ).probabilities
+    assert np.all(np.isfinite(probabilities))
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_a_lid_seen_through_a_free_grasp_turns(seed: int):
+    """
+    A lid grasped at its center by a grasp free about a radius turns with the tilt of
+    that radius alone: the hinge through the lid's center beats a slide and finds how far
+    it turned.
+    """
+    hypotheses = door_against_a_slide(
+        noise=free_about_axis(free_axis=0),
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        observations=PoseObservations(
+            parent_T_child_stack=lid_poses(position_standard_deviation=0.001, seed=seed)
+        ),
+    )
+
+    hinge = hypotheses.hypotheses[0]
+    assert hypotheses.probabilities[0] > 0.99
+    last_used_turn = np.linspace(0.0, 1.0, 60)[:: hinge.used_stride][-1]
+    assert hinge.fit.positions[-1] == pytest.approx(last_used_turn, abs=0.01)
 
 
 # %% Invalid standard deviations
