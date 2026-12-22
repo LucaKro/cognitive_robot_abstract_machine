@@ -36,6 +36,9 @@ from semantic_digital_twin.articulation_estimation.uncertainty import (
     KnownErrorCorrelation,
     ModelError,
 )
+from semantic_digital_twin.articulation_estimation.refinement import (
+    ScrewMotionRefinement,
+)
 from .test_articulation_estimation import screw_motions
 from .test_hypotheses import hinge_through
 from .test_priors import angle_between, slide_along, true_belief
@@ -222,6 +225,10 @@ def test_isotropic_noise_reproduces_the_recorded_fits():
 
 
 def test_isotropic_noise_has_one_standard_deviation_per_axis():
+    """
+    The one orientation standard deviation given holds about each of the child's three
+    axes.
+    """
     orientation_standard_deviation = 0.005
     noise = ObservationNoise.isotropic(
         position_standard_deviation=0.001,
@@ -265,7 +272,8 @@ def test_the_scale_of_an_unobserved_orientation_changes_no_evidence(
 def test_a_rotation_about_an_unobserved_axis_changes_nothing():
     """
     However the child turns about an axis whose orientation is not observed, the fit,
-    its covariance and its evidence stay the same.
+    its covariance and its evidence stay the same, but for how the robust loss weighs an
+    error split between the two other axes: far less than the noise.
     """
     motion = screw_motions()["revolute"]
     noise = ObservationNoise(
@@ -290,14 +298,14 @@ def test_a_rotation_about_an_unobserved_axis_changes_nothing():
     assert_allclose(
         rotated.fit.predicted_parent_T_child_stack[:, :3, 3],
         plain.fit.predicted_parent_T_child_stack[:, :3, 3],
-        atol=1e-7,
+        atol=0.02 * noise.position_standard_deviation,
     )
     assert_allclose(
         rotated.screw_axis_covariance_matrix,
         plain.screw_axis_covariance_matrix,
-        atol=1e-5 * np.abs(plain.screw_axis_covariance_matrix).max(),
+        atol=1e-2 * np.abs(plain.screw_axis_covariance_matrix).max(),
     )
-    assert rotated.log_evidence == pytest.approx(plain.log_evidence, abs=1e-4)
+    assert rotated.log_evidence == pytest.approx(plain.log_evidence, abs=2e-2)
 
 
 def test_a_door_seen_through_a_free_grasp_turns_once_the_free_axis_is_unobserved():
@@ -419,8 +427,61 @@ def test_an_unobserved_axis_never_shrinks_the_covariance_the_noise_implies():
         )
 
 
-@pytest.mark.parametrize("unobserved_axes", [[], [2], [0, 1, 2]])
+@pytest.mark.parametrize("angle", [0.3, 1.0, np.pi / 2])
+@pytest.mark.parametrize(
+    "orientation_standard_deviations",
+    [
+        np.array([0.005, 0.005, np.inf]),
+        np.array([0.003, 0.02, np.inf]),
+        np.array([np.inf, 0.02, 0.003]),
+        np.full(3, np.inf),
+    ],
+    ids=["equal", "unequal", "unequal about x", "all free"],
+)
 def test_turning_the_pose_at_position_zero_about_an_unobserved_axis_changes_nothing(
+    orientation_standard_deviations: npt.NDArray[np.float64], angle: float
+):
+    """
+    Nothing shows how the child is turned about an axis whose orientation is not
+    observed, so a motion with its pose at position zero turned about that axis costs as
+    much and has the same evidence, however unequal the noise about the other axes.
+    """
+    noise = ObservationNoise(
+        position_standard_deviation=0.001,
+        orientation_standard_deviations=orientation_standard_deviations,
+    )
+    hinge = door_against_a_slide(
+        noise=noise,
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+        observations=door_seen_through_a_free_grasp(
+            noise=isotropic_tracker_noise(), seed=9
+        ),
+    ).hypotheses[0]
+    refinement = ScrewMotionRefinement(
+        observations=hinge.used_observations, noise=noise, loss=hinge.loss
+    )
+    cost = refinement.summed_loss(parameters=hinge.parameters)
+    log_evidence = hinge.log_evidence
+
+    turn = np.eye(4)
+    turn[:3, :3] = Rotation.from_rotvec(
+        angle * np.eye(3)[np.flatnonzero(np.isinf(orientation_standard_deviations))[0]]
+    ).as_matrix()
+    hinge.parameters = replace(
+        hinge.parameters,
+        reference_parent_T_child=hinge.parameters.reference_parent_T_child @ turn,
+    )
+
+    assert refinement.summed_loss(parameters=hinge.parameters) == pytest.approx(
+        cost, rel=1e-9
+    )
+    assert hinge.posterior_curvature(
+        prior_weight=hinge.correlation_time
+    ).log_evidence == pytest.approx(log_evidence, abs=1e-7)
+
+
+@pytest.mark.parametrize("unobserved_axes", [[], [2], [0, 1, 2]])
+def test_each_unobserved_axis_adds_a_change_no_prediction_shows(
     unobserved_axes: list[int],
 ):
     """

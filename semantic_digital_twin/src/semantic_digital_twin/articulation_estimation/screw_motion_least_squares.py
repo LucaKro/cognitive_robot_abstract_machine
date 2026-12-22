@@ -270,9 +270,10 @@ def write_free_axis_orientation_errors(
     out: npt.NDArray[np.float64],
 ) -> None:
     """
-    Writes the errors of the rotation ``relative``, shape (3, 3), from a predicted to an
-    observed orientation into ``out``, shape (3,): zero about the unobserved ``free_axis``
-    and, about each other axis, the sine of the free axis's tilt over its deviation.
+    Writes the errors of ``relative``, shape (3, 3), the rotation from a predicted to an
+    observed orientation, into ``out``, shape (3,): zero about the unobserved ``free_axis``
+    and, about each other axis of the observed pose, the sine of the free axis's tilt over
+    its deviation.
 
     .. warning:: The sine grows with the tilt only up to a quarter turn: a free axis
         tilted further has smaller errors, and one turned over has none.
@@ -280,8 +281,8 @@ def write_free_axis_orientation_errors(
     second = (free_axis + 1) % 3
     third = (free_axis + 2) % 3
     out[free_axis] = 0.0
-    out[second] = -relative[third, free_axis] / orientation_deviations[second]
-    out[third] = relative[second, free_axis] / orientation_deviations[third]
+    out[second] = relative[free_axis, third] / orientation_deviations[second]
+    out[third] = -relative[free_axis, second] / orientation_deviations[third]
 
 
 @njit(cache=True)
@@ -315,22 +316,21 @@ def write_free_axis_orientation_jacobian(
     of a twist of the predicted pose ``predicted``, shape (4, 4), in the parent frame
     into ``out``, shape (3, 3).
     """
-    tilted = np.empty(3)
-    for axis in range(3):
-        tilted[axis] = relative[axis, free_axis]
-    tilted_skew = np.empty((3, 3))
-    skew_symmetric_matrix(tilted, tilted_skew)
     second = (free_axis + 1) % 3
     third = (free_axis + 2) % 3
     for column in range(3):
-        second_total = 0.0
-        third_total = 0.0
-        for inner in range(3):
-            second_total += tilted_skew[second, inner] * predicted[column, inner]
-            third_total += tilted_skew[third, inner] * predicted[column, inner]
+        # the cross product of the predicted free axis with each observed axis
+        by_second = (
+            predicted[column, third] * relative[second, second]
+            - predicted[column, second] * relative[third, second]
+        )
+        by_third = (
+            predicted[column, third] * relative[second, third]
+            - predicted[column, second] * relative[third, third]
+        )
         out[free_axis, column] = 0.0
-        out[second, column] = -third_total / orientation_deviations[second]
-        out[third, column] = second_total / orientation_deviations[third]
+        out[second, column] = by_third / orientation_deviations[second]
+        out[third, column] = -by_second / orientation_deviations[third]
 
 
 @njit(cache=True)
