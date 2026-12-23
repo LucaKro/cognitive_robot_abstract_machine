@@ -1421,38 +1421,6 @@ class AxisAlignedBox(BoundsInterface[PointT], ABC):
     rotated, they are those of the smallest box around it aligned with that frame.
     """
 
-    def _intervals_in_reference_frame(
-        self, *, minimums: list[float], maximums: list[float]
-    ) -> tuple[SimpleInterval, ...]:
-        """
-        :param minimums: The lower bound along each axis of the origin.
-        :param maximums: The upper bound along each axis of the origin.
-        :return: The interval the box spans along each axis of the origin's reference
-            frame.
-        """
-        dimensionality = self.dimensionality()
-        reference_T_origin = self.origin.to_np()
-        rotation = reference_T_origin[:dimensionality, :dimensionality]
-        translation = reference_T_origin[:dimensionality, 3]
-        # An unbounded axis only reaches the axes it has a part in, where 0 * inf is NaN.
-        extents = [
-            np.multiply(
-                rotation, bounds, where=rotation != 0, out=np.zeros_like(rotation)
-            )
-            for bounds in (minimums, maximums)
-        ]
-        lower = translation + np.minimum(*extents).sum(axis=1)
-        upper = translation + np.maximum(*extents).sum(axis=1)
-        return tuple(
-            SimpleInterval.from_data(
-                lower=float(lower_bound),
-                upper=float(upper_bound),
-                left=Bound.CLOSED,
-                right=Bound.CLOSED,
-            )
-            for lower_bound, upper_bound in zip(lower, upper)
-        )
-
     @classmethod
     @abstractmethod
     def axes(cls) -> tuple[SpatialVariables, ...]:
@@ -1464,12 +1432,36 @@ class AxisAlignedBox(BoundsInterface[PointT], ABC):
 
     @property
     @abstractmethod
+    def _intervals_along_origin(self) -> tuple[SimpleInterval, ...]:
+        """
+        :return: The interval this box spans along each of :meth:`axes` of its origin,
+            relative to it, in the same order.
+        """
+        raise NotImplementedError
+
+    @property
     def _ordered_intervals(self) -> tuple[SimpleInterval, ...]:
         """
         :return: The interval this box spans along each of :meth:`axes` of its origin's
             reference frame, in the same order.
         """
-        raise NotImplementedError
+        intervals = []
+        for *rotation, translation in self.origin.to_list()[: self.dimensionality()]:
+            # an axis without a part in this one is left out, as 0 * inf is NaN
+            extents = [
+                sorted((factor * interval.lower, factor * interval.upper))
+                for factor, interval in zip(rotation, self._intervals_along_origin)
+                if factor != 0
+            ]
+            intervals.append(
+                SimpleInterval.from_data(
+                    lower=translation + sum(lower for lower, _ in extents),
+                    upper=translation + sum(upper for _, upper in extents),
+                    left=Bound.CLOSED,
+                    right=Bound.CLOSED,
+                )
+            )
+        return tuple(intervals)
 
     @classmethod
     def dimensionality(cls) -> int:
@@ -1654,18 +1646,20 @@ class AxisAlignedBox(BoundsInterface[PointT], ABC):
         other_in_same_frame = other.transform_to_origin(
             reference_T_new_origin=self.origin
         )
-        # with both boxes at the frame itself, their events are relative to the origin
-        no_offset = HomogeneousTransformationMatrix3Dimensional(
-            reference_frame=self.origin.reference_frame
-        )
-        result = replace(self, origin=no_offset).simple_event.intersection_with(
-            other=replace(other_in_same_frame, origin=no_offset).simple_event
-        )
-        if result.is_empty():
+        overlaps = [
+            own_interval.intersection_with(other=other_interval)
+            for own_interval, other_interval in zip(
+                self._intervals_along_origin,
+                other_in_same_frame._intervals_along_origin,
+            )
+        ]
+        if any(overlap.is_empty() for overlap in overlaps):
             return None
-        return self.__class__.from_simple_event(
-            simple_event=result, origin=self.origin
-        )[0]
+        return self.from_array_bounds(
+            lower=[overlap.lower for overlap in overlaps],
+            upper=[overlap.upper for overlap in overlaps],
+            origin=self.origin,
+        )
 
 
 @dataclass(eq=False, kw_only=True)
@@ -1720,10 +1714,26 @@ class VolumetricBoundingBox(AxisAlignedBox[Point3Dimensional]):
         return (SpatialVariables.x, SpatialVariables.y, SpatialVariables.z)
 
     @property
-    def _ordered_intervals(self) -> tuple[SimpleInterval, ...]:
-        return self._intervals_in_reference_frame(
-            minimums=[self.min_x, self.min_y, self.min_z],
-            maximums=[self.max_x, self.max_y, self.max_z],
+    def _intervals_along_origin(self) -> tuple[SimpleInterval, ...]:
+        return (
+            SimpleInterval.from_data(
+                lower=self.min_x,
+                upper=self.max_x,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
+            SimpleInterval.from_data(
+                lower=self.min_y,
+                upper=self.max_y,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
+            SimpleInterval.from_data(
+                lower=self.min_z,
+                upper=self.max_z,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
         )
 
     @property
@@ -2033,9 +2043,20 @@ class PlanarBoundingBox(AxisAlignedBox[Point2Dimensional]):
         return (SpatialVariables.x, SpatialVariables.y)
 
     @property
-    def _ordered_intervals(self) -> tuple[SimpleInterval, ...]:
-        return self._intervals_in_reference_frame(
-            minimums=[self.min_x, self.min_y], maximums=[self.max_x, self.max_y]
+    def _intervals_along_origin(self) -> tuple[SimpleInterval, ...]:
+        return (
+            SimpleInterval.from_data(
+                lower=self.min_x,
+                upper=self.max_x,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
+            SimpleInterval.from_data(
+                lower=self.min_y,
+                upper=self.max_y,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
         )
 
     @property
