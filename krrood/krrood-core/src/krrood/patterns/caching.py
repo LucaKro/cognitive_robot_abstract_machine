@@ -121,8 +121,8 @@ class MemoizationCache:
 
     unexpected_size: int = 10_000
     """
-    The number of results from which on the cache is reported as growing without being
-    used again.
+    The number of results at which the cache logs a warning, because a cache this large
+    usually holds calls that are never repeated.
     """
 
     size_was_reported: bool = False
