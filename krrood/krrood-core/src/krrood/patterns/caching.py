@@ -286,9 +286,11 @@ class CopiedValue:
     The value that is copied.
     """
 
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    lock: threading.RLock = field(default_factory=threading.RLock)
     """
     Held by the thread that copies the value.
+
+    Reentrant so copying a value whose copy needs the value itself does not deadlock.
     """
 
     def create_copy(self) -> Any:
