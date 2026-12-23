@@ -21,6 +21,7 @@ from rclpy.time import Time
 from tf2_py import InvalidArgumentException
 from tf2_ros import Buffer, TransformListener
 
+from semantic_digital_twin.adapters.ros.exceptions import NoUniqueTfRootError
 from semantic_digital_twin.adapters.ros.ros2_node import HasROS2Node
 
 if TYPE_CHECKING:
@@ -93,10 +94,12 @@ class TFWrapper(HasROS2Node):
     def get_tf_root(self) -> str:
         """
         Returns the tf root.
+
+        :raises NoUniqueTfRootError: If there is no tf tree, or more than one.
         """
         tf_roots = self.get_tf_roots()
-        assert len(tf_roots) < 2, f"There are more than one tf tree: {tf_roots}."
-        assert len(tf_roots) > 0, "There is no tf tree."
+        if len(tf_roots) != 1:
+            raise NoUniqueTfRootError(tf_roots=tf_roots)
         return tf_roots.pop()
 
     def get_full_frame_names(self, *, frame_name: str) -> list[str]:

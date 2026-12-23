@@ -1119,7 +1119,6 @@ class Mesh(Shape):
             )
 
         centered_points = points - points.mean(axis=0, keepdims=True)
-        assert np.any(centered_points), "Points must not be all identical."
 
         # We compute the principal axes of the point cloud using SVD.
         # This allows us to reason about the geometric thickness of our point cloud.

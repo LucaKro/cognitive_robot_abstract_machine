@@ -82,6 +82,55 @@ class AsymmetricInertiaTensorError(DataclassException, ValueError):
 
 
 @dataclass(kw_only=True)
+class PrincipalAxesNotOrthonormalError(DataclassException, ValueError):
+    """
+    The principal axes of an inertia tensor are not perpendicular vectors of length one.
+    """
+
+    axes: NDArray
+    """
+    The matrix with the axes as its columns.
+    """
+
+    def error_message(self) -> str:
+        return f"The principal axes {self.axes} are not orthonormal."
+
+    def suggest_correction(self) -> str:
+        return "Give the columns of a rotation matrix."
+
+
+@dataclass(kw_only=True)
+class LeftHandedPrincipalAxesError(DataclassException, ValueError):
+    """
+    The principal axes of an inertia tensor form a left-handed coordinate system.
+    """
+
+    axes: NDArray
+    """
+    The matrix with the axes as its columns.
+    """
+
+    def error_message(self) -> str:
+        return f"The principal axes {self.axes} form a left-handed coordinate system."
+
+    def suggest_correction(self) -> str:
+        return "Flip one of the axes."
+
+
+@dataclass(kw_only=True)
+class MissingReferenceFrameError(DataclassException, ValueError):
+    """
+    A collection of bounding boxes is given no reference frame to express them in.
+    """
+
+    def error_message(self) -> str:
+        return "A collection of bounding boxes has no reference frame."
+
+    def suggest_correction(self) -> str:
+        return "Give the kinematic structure entity the boxes are expressed in."
+
+
+@dataclass(kw_only=True)
 class ShapesEncloseNoVolume(DataclassException, ValueError):
     """
     Shapes to be filled with a material whose combined mesh encloses no volume, being

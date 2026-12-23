@@ -21,12 +21,19 @@ from trimesh.visual.material import SimpleMaterial
 from semantic_digital_twin.adapters.mesh import STLParser
 from semantic_digital_twin.adapters.urdf import URDFParser
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
-from semantic_digital_twin.exceptions import ParsingError, SimulationNotStartedError
+from semantic_digital_twin.adapters.exceptions import NonPositiveMassError
+from semantic_digital_twin.exceptions import (
+    ParsingError,
+    SimulationAlreadyRunningError,
+    SimulationNotStartedError,
+)
 from semantic_digital_twin.testing import StateChangeCounter
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.robots.tracy import Tracy
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+    Quaternion,
     Vector3Dimensional,
     Pose3Dimensional,
     ScrewAxis,
@@ -43,6 +50,10 @@ from semantic_digital_twin.world_description.degree_of_freedom import (
     DegreeOfFreedomLimits,
 )
 from semantic_digital_twin.world_description.contact import ContactParameters
+from semantic_digital_twin.world_description.exceptions import (
+    ArrayShapeError,
+    NegativeMomentOfInertiaError,
+)
 from semantic_digital_twin.world_description.geometry import (
     Box,
     Scale,
@@ -66,6 +77,7 @@ from physics_simulators.base_simulator import SimulatorState
 from semantic_digital_twin.adapters.mjcf import MJCFParser
 from semantic_digital_twin.adapters.multi_sim import (
     ContactCategories,
+    InertialConverter,
     MujocoSim,
     MujocoActuator,
     MujocoBuilder,
@@ -2235,3 +2247,39 @@ def test_a_visual_mesh_within_mujocos_face_limit_is_left_as_it_is(tmp_path):
     assert sorted(int(count) for count in model.mesh_facenum) == sorted(
         [len(trimesh.load(collision).faces), len(trimesh.load(visual).faces)]
     )
+
+
+# %% input the simulation rejects
+
+
+def test_a_running_simulation_cannot_be_started_again() -> None:
+    multi_sim = MujocoSim(
+        world=World.create_with_root_body(root_body_name="map"), headless=headless
+    )
+
+    try:
+        multi_sim.start_simulation()
+        with pytest.raises(SimulationAlreadyRunningError):
+            multi_sim.start_simulation()
+    finally:
+        stop_multisim_if_running(multi_sim)
+
+
+@pytest.mark.parametrize(
+    "mass, diagonal_inertia, error",
+    [
+        (0.0, [1.0, 1.0, 1.0], NonPositiveMassError),
+        (1.0, [1.0, 1.0], ArrayShapeError),
+        (1.0, [1.0, -1.0, 1.0], NegativeMomentOfInertiaError),
+    ],
+)
+def test_an_impossible_inertia_is_not_converted(
+    mass: float, diagonal_inertia: list[float], error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        InertialConverter(
+            mass=mass,
+            inertia_pos=Point3Dimensional(),
+            inertia_quat=Quaternion(),
+            diagonal_inertia=diagonal_inertia,
+        )

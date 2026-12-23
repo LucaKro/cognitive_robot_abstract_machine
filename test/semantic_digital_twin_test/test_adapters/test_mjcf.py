@@ -11,6 +11,9 @@ import mujoco
 import numpy
 import pytest
 
+from semantic_digital_twin.adapters.exceptions import (
+    ActuatedJointWithoutSingleDegreeOfFreedomError,
+)
 from semantic_digital_twin.adapters.mjcf import MJCFParser
 from semantic_digital_twin.adapters.package_resolver import PackageUriResolver
 from semantic_digital_twin.adapters.multi_sim import (
@@ -18,6 +21,7 @@ from semantic_digital_twin.adapters.multi_sim import (
     MujocoLight,
     MujocoTendon,
 )
+from semantic_digital_twin.exceptions import PartiallyAppliedWorldModificationError
 from semantic_digital_twin.world_description.contact import (
     ContactFriction,
     ContactParameters,
@@ -632,3 +636,19 @@ def test_the_simulation_places_a_mesh_where_the_world_does(tmp_path, compiled_be
     assert compiled_mesh_vertex_bounds(builder.spec.compile()) == pytest.approx(
         world_mesh_vertex_bounds(turned_mesh_of(world)), abs=1e-6
     )
+
+
+# %% actuators the world cannot represent
+
+
+def test_an_actuator_of_a_free_joint_is_rejected() -> None:
+    parser = MJCFParser(
+        file_path=os.path.join(DATASET_DIR, "actuated_free_joint_scene.xml")
+    )
+
+    with pytest.raises(PartiallyAppliedWorldModificationError) as raised:
+        parser.create_world()
+
+    cause = raised.value.cause
+    assert isinstance(cause, ActuatedJointWithoutSingleDegreeOfFreedomError)
+    assert cause.actuator_name == "lift"

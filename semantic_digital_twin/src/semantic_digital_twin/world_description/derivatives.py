@@ -95,7 +95,6 @@ class DerivativeMap(Generic[T]):
         :param key: The derivative to set.
         :param value: The value to set.
         """
-        assert hasattr(self, key.name)
         self.__setattr__(key.name, value)
 
     def __getitem__(self, item: Derivatives) -> T:
@@ -105,5 +104,4 @@ class DerivativeMap(Generic[T]):
         :param item: The derivative.
         :return: The value.
         """
-        assert hasattr(self, item.name)
         return self.__getattribute__(item.name)
