@@ -11,7 +11,12 @@ from dataclasses import dataclass, field
 
 from typing_extensions import Any, Callable
 
-from krrood.patterns.caching import MemoizationCache, copy_memoize, memoize
+from krrood.patterns.caching import (
+    MemoizationCache,
+    clear_memoization_cache,
+    copy_memoize,
+    memoize,
+)
 
 BARRIER_TIMEOUT_IN_SECONDS = 5.0
 """
@@ -177,6 +182,36 @@ class _NestingOwner:
         return key * 2
 
 
+@dataclass(kw_only=True, eq=False)
+class _ReadingOwner:
+    """
+    An owner whose memoized method reads a value that changes, and waits before it
+    returns what it read.
+    """
+
+    value: int
+    """
+    The value :meth:`read_value` reads.
+    """
+
+    value_was_read: threading.Event = field(default_factory=threading.Event)
+    """
+    Set once :meth:`read_value` has read the value.
+    """
+
+    may_return: threading.Event = field(default_factory=threading.Event)
+    """
+    Lets :meth:`read_value` return.
+    """
+
+    @memoize
+    def read_value(self) -> int:
+        value = self.value
+        self.value_was_read.set()
+        self.may_return.wait(timeout=BARRIER_TIMEOUT_IN_SECONDS)
+        return value
+
+
 # %% one computation and one copy at a time per key
 
 
@@ -261,3 +296,24 @@ def test_memoized_calls_nested_into_two_owners_in_opposite_orders_do_not_deadloc
 
     assert errors == []
     assert sorted(results) == [2, 4]
+
+
+# %% clearing while a result is computed
+
+
+def test_a_result_computed_before_the_cache_was_cleared_is_not_kept() -> None:
+    owner = _ReadingOwner(value=1)
+
+    def change_value_during_the_computation() -> None:
+        owner.value_was_read.wait(timeout=BARRIER_TIMEOUT_IN_SECONDS)
+        owner.value = 2
+        clear_memoization_cache(owner)
+        owner.may_return.set()
+
+    results, errors = run_concurrently(
+        [owner.read_value, change_value_during_the_computation]
+    )
+
+    assert errors == []
+    assert 1 in results
+    assert owner.read_value() == 2
