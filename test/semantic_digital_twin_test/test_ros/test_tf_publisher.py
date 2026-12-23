@@ -6,6 +6,7 @@ from rclpy.node import Node
 from rclpy.time import Time
 from tf2_py import LookupException
 
+from semantic_digital_twin.adapters.ros.exceptions import NoUniqueTfRootError
 from semantic_digital_twin.adapters.ros.semdt_to_ros2_converters import (
     HomogeneousTransformationMatrix3DimensionalToRos2Converter,
 )
@@ -673,3 +674,16 @@ def test_a_body_named_after_a_path_keeps_its_slashes_in_its_frame(
         time=Time(),
     )
     tf_wrapper.stop()
+
+
+@pytest.mark.parametrize("tf_roots", [[], ["map", "odom"]])
+def test_the_tf_root_is_refused_unless_there_is_one_tree(
+    rclpy_node: Node, tf_roots: list[str]
+) -> None:
+    tf_wrapper = TFWrapper(node=rclpy_node)
+
+    with patch.object(TFWrapper, "get_tf_roots", return_value=tf_roots):
+        with pytest.raises(NoUniqueTfRootError) as raised:
+            tf_wrapper.get_tf_root()
+
+    assert raised.value.tf_roots == tf_roots

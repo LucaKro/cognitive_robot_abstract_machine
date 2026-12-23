@@ -56,7 +56,10 @@ from semantic_digital_twin.exceptions import (
     SimulationNotStartedError,
     SnapshotDoesNotFitSimulationError,
 )
-from semantic_digital_twin.adapters.exceptions import ScrewJointUnsupportedByMujocoError
+from semantic_digital_twin.adapters.exceptions import (
+    NonPositiveMassError,
+    ScrewJointUnsupportedByMujocoError,
+)
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
     Point3Dimensional,
@@ -78,6 +81,10 @@ from semantic_digital_twin.world_description.connections import (
 )
 from semantic_digital_twin.world_description.degree_of_freedom import DegreeOfFreedom
 from semantic_digital_twin.world_description.derivatives import Derivatives
+from semantic_digital_twin.world_description.exceptions import (
+    ArrayShapeError,
+    NegativeMomentOfInertiaError,
+)
 from semantic_digital_twin.world_description.geometry import (
     Box,
     Cylinder,
@@ -347,12 +354,19 @@ class InertialConverter:
     The diagonal inertia tensor in the form [Ixx, Iyy, Izz].
     """
 
-    def __post_init__(self):
-        assert self.mass > 0, "Mass must be positive."
-        assert len(self.diagonal_inertia) == 3, "Diagonal inertia must have 3 elements."
-        assert all(i >= 0 for i in self.diagonal_inertia), (
-            "Inertia values must be non-negative."
-        )
+    def __post_init__(self) -> None:
+        """
+        :raises NonPositiveMassError: If the mass is not positive.
+        :raises ArrayShapeError: If there are not three moments of inertia.
+        :raises NegativeMomentOfInertiaError: If a moment of inertia is negative.
+        """
+        moments = numpy.asarray(self.diagonal_inertia)
+        if not self.mass > 0:
+            raise NonPositiveMassError(mass=self.mass)
+        if moments.shape != (3,):
+            raise ArrayShapeError(expected_shape=(3,), shape=moments.shape)
+        if not numpy.all(moments >= 0):
+            raise NegativeMomentOfInertiaError(moments=moments)
 
     @staticmethod
     def _update_quaternion(
@@ -744,9 +758,7 @@ class Connection1DOFConverter(ConnectionConverter, ABC):
         :return: A dictionary of joint properties, including additional range, armature, dry friction, and damping properties.
         """
         joint_props = ConnectionConverter._convert(self, entity=entity)
-        dofs = list(entity.dofs)
-        assert len(dofs) == 1, "ActiveConnection1DOF must have exactly one DOF."
-        dof = dofs[0]
+        dof = entity.raw_dof
         # entity.dof, not the raw dof: it applies this connection's own multiplier and
         # sign, which a negative-multiplier mimic (a gripper's second finger) needs to
         # get its own displayed range rather than the shared raw dof's.
@@ -817,17 +829,6 @@ class Connection6DOFConverter(ConnectionConverter, ABC):
     """
     The type of the entity to convert.
     """
-
-    def _convert(self, *, entity: Connection6DoF, **kwargs: Any) -> dict[str, Any]:
-        """
-        Converts a Connection6DoF object to a dictionary of joint properties for Multiverse simulator.
-
-        :param entity: The Connection6DoF object to convert.
-        :return: A dictionary of joint properties.
-        """
-        joint_props = ConnectionConverter._convert(self, entity=entity)
-        assert len(entity.dofs) == 7, "Connection6DoF must have exactly six DOFs."
-        return joint_props
 
 
 @dataclass(kw_only=True)
@@ -5149,10 +5150,10 @@ class MultiSim(ABC):
         Starts the simulation. This will start one physics simulation thread and render it at 60Hz.
 
         :param constraints: The constraints to apply to the simulation.
+        :raises SimulationAlreadyRunningError: If the simulation is already running.
         """
-        assert self.simulator.state != SimulatorState.RUNNING, (
-            "Simulation is already running."
-        )
+        if self.simulator.state == SimulatorState.RUNNING:
+            raise SimulationAlreadyRunningError(world_name=self.world.root.name.name)
         self.simulator.start(constraints=constraints)
 
     def stop_simulation(self):

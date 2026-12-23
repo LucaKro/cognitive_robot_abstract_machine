@@ -24,9 +24,13 @@ from typing_extensions import TYPE_CHECKING
 from krrood.adapters.json_serializer import SubclassJSONSerializer, to_json, from_json
 from krrood.random_events.product_algebra import Event, SimpleEvent
 from semantic_digital_twin.exceptions import MismatchingWorld
+from krrood_spatial_math.exceptions import ReferenceFrameMismatchError
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
     Point3Dimensional,
+)
+from semantic_digital_twin.world_description.exceptions import (
+    MissingReferenceFrameError,
 )
 from semantic_digital_twin.world_description.geometry import (
     Shape,
@@ -371,13 +375,20 @@ class BoundingBoxCollection(Generic[BoxT, PointT], ShapeCollection):
 
     shapes: list[BoxT] = field(default_factory=list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """
+        :raises MissingReferenceFrameError: If the collection has no reference frame.
+        :raises ReferenceFrameMismatchError: If a box is given in another frame.
+        """
         if not self.reference_frame:
-            raise ValueError("BoundingBoxCollection must have a reference frame.")
+            raise MissingReferenceFrameError()
         for box in self.bounding_boxes:
-            assert box.origin.reference_frame == self.reference_frame, (
-                "All bounding boxes must have the same reference frame."
-            )
+            if box.origin.reference_frame != self.reference_frame:
+                raise ReferenceFrameMismatchError(
+                    expected_frame=self.reference_frame,
+                    actual_frame=box.origin.reference_frame,
+                    context="a bounding box of the collection",
+                )
 
     def __iter__(self) -> Iterator[BoxT]:
         return iter(self.bounding_boxes)
@@ -410,10 +421,15 @@ class BoundingBoxCollection(Generic[BoxT, PointT], ShapeCollection):
 
         :param other: The other bounding box collection.
         :return: The merged bounding box collection.
+        :raises ReferenceFrameMismatchError: If the other collection has another
+            reference frame.
         """
-        assert self.reference_frame == other.reference_frame, (
-            "The reference frames of the bounding box collections must be the same."
-        )
+        if self.reference_frame != other.reference_frame:
+            raise ReferenceFrameMismatchError(
+                expected_frame=self.reference_frame,
+                actual_frame=other.reference_frame,
+                context="the bounding box collection to merge",
+            )
         return type(self)(
             reference_frame=self.reference_frame,
             shapes=self.bounding_boxes + other.bounding_boxes,
@@ -526,13 +542,18 @@ class BoundingBoxCollection(Generic[BoxT, PointT], ShapeCollection):
 
         :param shapes: The list of shapes.
         :return: The bounding box collection.
+        :raises ReferenceFrameMismatchError: If the shapes have different reference
+            frames.
         """
         if len(shapes) == 0:
             return cls(shapes=[])
         for shape in shapes:
-            assert shape.origin.reference_frame == shapes[0].origin.reference_frame, (
-                "All shapes must have the same reference frame."
-            )
+            if shape.origin.reference_frame != shapes[0].origin.reference_frame:
+                raise ReferenceFrameMismatchError(
+                    expected_frame=shapes[0].origin.reference_frame,
+                    actual_frame=shape.origin.reference_frame,
+                    context="a shape to bound",
+                )
 
         local_bbs = [shape.local_frame_bounding_box for shape in shapes]
         return cls(

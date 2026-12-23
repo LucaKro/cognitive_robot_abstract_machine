@@ -16,6 +16,7 @@ from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
 from semantic_digital_twin.world_description.world_entity import WorldEntityWithID
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.exceptions import (
+    DoesNotBelongToAWorldError,
     InvalidConnectionLimits,
     MimicDofLimitOverwriteError,
 )
@@ -265,8 +266,11 @@ class DegreeOfFreedom(WorldEntityWithID, SubclassJSONSerializer):
         """
         Creates a variable for each derivative, that refer to the corresponding values
         of this dof.
+
+        :raises DoesNotBelongToAWorldError: If this dof belongs to no world.
         """
-        assert self._world is not None
+        if self._world is None:
+            raise DoesNotBelongToAWorldError(world_entity=self)
         self.variables.position = PositionVariable(
             name=str(PrefixedName(name="position", prefix=str(self.name))), dof=self
         )

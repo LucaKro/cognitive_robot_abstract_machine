@@ -700,6 +700,35 @@ class NoControlledConnectionInChainError(UsageError):
 
 
 @dataclass(kw_only=True)
+class NoKinematicPathError(UsageError, AssertionError):
+    """
+    Raised when a chain is asked for from an entity to one that is not below it in the
+    kinematic structure.
+
+    It is an :class:`AssertionError` too, so handlers of one also handle it.
+    """
+
+    root: KinematicStructureEntity
+    """
+    The entity the chain was to start at.
+    """
+
+    tip: KinematicStructureEntity
+    """
+    The entity the chain was to end at.
+    """
+
+    def error_message(self) -> str:
+        return f"No path leads down from {self.root.name} to {self.tip.name}."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Start at an entity above the tip, or use "
+            "compute_split_chain_of_connections for entities in different branches."
+        )
+
+
+@dataclass(kw_only=True)
 class RobotPartBelongsToAnotherRobotError(UsageError):
     """
     Raised when a robot part refers to a robot other than the one that holds it.

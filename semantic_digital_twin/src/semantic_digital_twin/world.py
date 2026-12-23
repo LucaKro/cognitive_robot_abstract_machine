@@ -68,6 +68,7 @@ from semantic_digital_twin.exceptions import (
     WorldMergedWithItselfError,
     WorldHasNoUniqueRootError,
     NoControlledConnectionInChainError,
+    NoKinematicPathError,
 )
 from semantic_digital_twin.mixin import (
     HasSimulatorProperties,
@@ -2770,6 +2771,8 @@ class World(HasSimulatorProperties, EuclideanSpace):
         Computes the chain between root and tip.
 
         Can handle chains that start and end anywhere in the tree.
+
+        :raises NoKinematicPathError: If no path leads down from root to tip.
         """
         if root == tip:
             return [root.index]
@@ -2777,7 +2780,8 @@ class World(HasSimulatorProperties, EuclideanSpace):
             self.kinematic_structure, root.index, tip.index, as_undirected=False
         )
 
-        assert len(shortest_paths), f"No path found from {root} to {tip}"
+        if not shortest_paths:
+            raise NoKinematicPathError(root=root, tip=tip)
 
         return shortest_paths[0]
 

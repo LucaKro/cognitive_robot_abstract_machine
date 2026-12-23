@@ -1,0 +1,11 @@
+<mujoco>
+  <worldbody>
+    <body name="drone">
+      <joint name="world_T_drone" type="free"/>
+      <geom type="box" size="0.1 0.1 0.1"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="lift" joint="world_T_drone" gear="0 0 1 0 0 0"/>
+  </actuator>
+</mujoco>
