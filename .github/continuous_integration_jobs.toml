@@ -79,4 +79,4 @@ QT_QPA_PLATFORM = "offscreen"
 # MuJoCo renders its video-recorder tests with EGL. Under xvfb it would pick its windowed
 # GLFW backend and fail to create a context; it locks the backend when imported.
 MUJOCO_GL = "egl"
-PYTEST_XDIST_AUTO_NUM_WORKERS = "4"
+PYTEST_XDIST_AUTO_NUM_WORKERS = "2"
