@@ -1412,7 +1412,7 @@ class RotationMatrix(
         """
         :return: The rotation this matrix describes.
         """
-        return Quaternion.from_rotation_matrix(r=self)
+        return Quaternion.from_rotation_matrix(rotation_matrix=self)
 
     def normalize(self) -> RotationMatrix:
         """
@@ -2415,30 +2415,26 @@ class Quaternion(
 
     @classmethod
     def from_rotation_matrix(
-        cls, *, r: RotationMatrix | HomogeneousTransformationMatrix3Dimensional
+        cls,
+        *,
+        rotation_matrix: RotationMatrix | HomogeneousTransformationMatrix3Dimensional,
     ) -> Quaternion:
         """
-        Creates a Quaternion object initialized from a given rotation matrix.
-
-        This method constructs a quaternion representation of the provided rotation
-        matrix. It is designed to handle different cases of rotation matrix
-        configurations to ensure numerical stability during computation. The resultant
-        quaternion adheres to the expected mathematical relationship with the given
-        rotation matrix.
-
-        :param r: The input matrix representing a rotation. It can be either a
-            `RotationMatrix` or `TransformationMatrix`. This matrix is expected to have
-            a valid mathematical structure typical for rotation matrices.
-        :return: A new instance of `Quaternion` corresponding to the given rotation
-            matrix `r`.
+        :param rotation_matrix: The rotation to describe, of which a transformation
+            matrix contributes only its rotation.
+        :return: The quaternion describing the same rotation.
         """
-        if r.is_constant():
-            quaternion = _compiled_rotation_matrix_to_quaternion()(r.to_np())
-            return cls.from_iterable(
-                data=quaternion.full().ravel(), reference_frame=r.reference_frame
+        if rotation_matrix.is_constant():
+            quaternion = (
+                _compiled_rotation_matrix_to_quaternion()(rotation_matrix.to_np())
+                .full()
+                .ravel()
             )
-        q = rotation_matrix_to_quaternion(r.generic_matrix)
-        return cls.from_iterable(data=q, reference_frame=r.reference_frame)
+        else:
+            quaternion = rotation_matrix_to_quaternion(rotation_matrix.generic_matrix)
+        return cls.from_iterable(
+            data=quaternion, reference_frame=rotation_matrix.reference_frame
+        )
 
     def conjugate(self) -> Quaternion:
         return Quaternion(
@@ -2456,7 +2452,7 @@ class Quaternion(
     def from_coordinate_change(
         cls, *, change: HomogeneousTransformationMatrix3Dimensional
     ) -> Quaternion:
-        return cls.from_rotation_matrix(r=change.rotation_matrix)
+        return cls.from_rotation_matrix(rotation_matrix=change.rotation_matrix)
 
     def multiply(self, *, q: Quaternion) -> Quaternion:
         """

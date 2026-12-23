@@ -70,6 +70,6 @@ def test_a_constant_rotation_has_the_quaternion_of_the_symbolic_conversion(
     rotation = RotationMatrix.from_rpy(roll=roll, pitch=pitch, yaw=yaw)
     symbolic = spatial_types.rotation_matrix_to_quaternion(rotation.generic_matrix)
 
-    quaternion = Quaternion.from_rotation_matrix(r=rotation)
+    quaternion = Quaternion.from_rotation_matrix(rotation_matrix=rotation)
 
     np.testing.assert_allclose(quaternion.to_np(), symbolic.to_np(), atol=1e-15)
