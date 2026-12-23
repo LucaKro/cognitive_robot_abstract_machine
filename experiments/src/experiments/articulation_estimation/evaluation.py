@@ -498,11 +498,14 @@ class SpreadCoverage:
             :return: The covariance of the handle of a pose with ``rotations``.
             """
             lever = skew_symmetric_matrices(rotations @ handle.point)
+            orientation_covariance = (
+                rotations
+                @ np.diag(noise.finite_orientation_standard_deviations**2)
+                @ np.swapaxes(rotations, 1, 2)
+            )
             return noise.position_standard_deviation**2 * np.eye(
                 3
-            ) + noise.orientation_standard_deviation**2 * lever @ np.swapaxes(
-                lever, 1, 2
-            )
+            ) + lever @ orientation_covariance @ np.swapaxes(lever, 1, 2)
 
         turned = poses[:, :3, :3] @ start_pose[:3, :3].T
         return turned @ at(start_pose[None, :3, :3]) @ np.swapaxes(turned, 1, 2) + at(
@@ -754,7 +757,7 @@ class FullFit:
             noise = ObservationNoise(
                 position_standard_deviation=noise.position_standard_deviation
                 * cls.robust_standard_deviation(values=errors[:, 0].ravel()),
-                orientation_standard_deviation=noise.orientation_standard_deviation
+                orientation_standard_deviations=noise.orientation_standard_deviations
                 * cls.robust_standard_deviation(values=errors[:, 1].ravel()),
             )
         return cls(
@@ -1074,7 +1077,8 @@ class JointMotionResult:
 
     orientation_standard_deviation: float
     """
-    The noise of the orientations, estimated from the full fit, in radians.
+    The largest noise of the orientation about an axis of the child's frame, estimated
+    from the full fit, in radians.
     """
 
     full_fit_seconds: float
@@ -1184,7 +1188,9 @@ class JointEvaluation:
             observation_count=len(motion.times),
             excursion=float(excursion[-1]),
             position_standard_deviation=self.full_fit.noise.position_standard_deviation,
-            orientation_standard_deviation=self.full_fit.noise.orientation_standard_deviation,
+            orientation_standard_deviation=float(
+                np.max(self.full_fit.noise.orientation_standard_deviations)
+            ),
             full_fit_seconds=self.full_fit.seconds,
             still_stretch=StillStretch.from_fit(full_fit=self.full_fit),
             full_fit_prediction_errors=PredictionErrors.from_screw_axis(

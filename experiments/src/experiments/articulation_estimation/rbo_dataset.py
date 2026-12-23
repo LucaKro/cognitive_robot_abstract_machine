@@ -534,7 +534,7 @@ class RBODataset:
         One noise level for all of the dataset's motion capture, as a robot would assume
         for its sensor: the median of the noise the fits of whole motions estimate.
         """
-        return ObservationNoise(
+        return ObservationNoise.isotropic(
             position_standard_deviation=0.00053, orientation_standard_deviation=0.0067
         )
 
@@ -547,7 +547,7 @@ class RBODataset:
         those of the recorded ones, a median 0.96 mm and 13 mrad over about 0.45 s.
         """
         return ModelError(
-            standard_deviations=ObservationNoise(
+            standard_deviations=ObservationNoise.isotropic(
                 position_standard_deviation=0.00105,
                 orientation_standard_deviation=0.014,
             ),

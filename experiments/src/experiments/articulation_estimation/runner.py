@@ -70,7 +70,7 @@ class RBOExperiment:
     """
 
     initial_noise: ObservationNoise = field(
-        default_factory=lambda: ObservationNoise(
+        default_factory=lambda: ObservationNoise.isotropic(
             position_standard_deviation=1e-3, orientation_standard_deviation=5e-3
         )
     )
