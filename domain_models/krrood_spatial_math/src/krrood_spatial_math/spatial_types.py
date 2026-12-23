@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from copy import deepcopy, copy
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
+from functools import lru_cache
 
 import math
 import sys
@@ -2431,6 +2432,11 @@ class Quaternion(
         :return: A new instance of `Quaternion` corresponding to the given rotation
             matrix `r`.
         """
+        if r.is_constant():
+            quaternion = _compiled_rotation_matrix_to_quaternion()(r.to_np())
+            return cls.from_iterable(
+                data=quaternion.full().ravel(), reference_frame=r.reference_frame
+            )
         q = rotation_matrix_to_quaternion(r.generic_matrix)
         return cls.from_iterable(data=q, reference_frame=r.reference_frame)
 
@@ -3705,3 +3711,19 @@ def rotation_matrix_to_quaternion(r: Matrix):
 
     q *= 0.5 / sm.sqrt(t * r[3, 3])
     return q
+
+
+@lru_cache(maxsize=None)
+def _compiled_rotation_matrix_to_quaternion() -> ca.Function:
+    """
+    :return: :func:`rotation_matrix_to_quaternion` as a numeric function of the entries
+        of a 4x4 matrix, which any thread may call.
+    """
+    with sm.CasadiLock():
+        matrix = ca.SX.sym("rotation_matrix", 4, 4)
+        quaternion = rotation_matrix_to_quaternion(
+            sm.Matrix.from_casadi_sx(casadi_sx=matrix)
+        )
+        return ca.Function(
+            "rotation_matrix_to_quaternion", [matrix], [quaternion.casadi_sx]
+        )
