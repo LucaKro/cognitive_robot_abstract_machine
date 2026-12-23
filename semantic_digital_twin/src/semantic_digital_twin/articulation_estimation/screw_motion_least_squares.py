@@ -1,8 +1,8 @@
 """
 The arithmetic of the robust least squares fit of a screw motion, compiled with numba:
 the predicted poses and their standardized errors, their derivatives, the Gauss-Newton
-equations of the shared numbers and the positions, and the Levenberg-Marquardt
-refinement.
+equations of the shared numbers and the positions, the Levenberg-Marquardt refinement and
+the robust prior on the screw axis.
 """
 
 from __future__ import annotations
@@ -587,6 +587,173 @@ def fixed_gauge(
     )
 
 
+# %% The prior on the screw axis
+@njit(cache=True)
+def prior_residuals(
+    screw_axis: npt.NDArray[np.float64],
+    is_revolute: bool,
+    direction: npt.NDArray[np.float64],
+    point: npt.NDArray[np.float64],
+    pitch: float,
+    tangent_basis: npt.NDArray[np.float64],
+    standard_deviations: npt.NDArray[np.float64],
+    child_point: npt.NDArray[np.float64],
+    out: npt.NDArray[np.float64],
+) -> None:
+    """
+    Writes the five residuals of the screw axis against a prior over their standard
+    deviations (see :class:`ArticulationPrior`): if it turns, the direction and line
+    along ``tangent_basis`` and the pitch less ``pitch``; else the direction the child
+    point moves in and the rotation per meter.
+    """
+    rotation = screw_axis[:3]
+    translation = screw_axis[3:]
+    if is_revolute:
+        squared_norm = rotation @ rotation
+        axis_direction = rotation / np.sqrt(squared_norm)
+        closest_to_origin = np.cross(rotation, translation) / squared_norm
+        line_point = closest_to_origin + axis_direction * (
+            axis_direction @ (child_point - closest_to_origin)
+        )
+        sign = 1.0 if axis_direction @ direction >= 0 else -1.0
+        prior_line_point = point + direction * ((child_point - point) @ direction)
+        line_offset = line_point - prior_line_point
+        for index in range(2):
+            out[index] = (
+                sign * (tangent_basis[index] @ axis_direction) / standard_deviations[0]
+            )
+            out[2 + index] = (tangent_basis[index] @ line_offset) / standard_deviations[
+                1
+            ]
+        out[4] = (
+            (rotation @ translation) / squared_norm - pitch
+        ) / standard_deviations[2]
+        return
+    velocity = translation + np.cross(rotation, child_point)
+    speed = np.sqrt(velocity @ velocity)
+    motion_direction = velocity / speed
+    sign = 1.0 if motion_direction @ direction >= 0 else -1.0
+    for index in range(2):
+        out[index] = (
+            sign * (tangent_basis[index] @ motion_direction) / standard_deviations[0]
+        )
+    for index in range(3):
+        out[2 + index] = rotation[index] / speed / standard_deviations[3]
+
+
+@njit(cache=True)
+def prior_cost(
+    screw_axis: npt.NDArray[np.float64],
+    is_revolute: bool,
+    direction: npt.NDArray[np.float64],
+    point: npt.NDArray[np.float64],
+    pitch: float,
+    tangent_basis: npt.NDArray[np.float64],
+    standard_deviations: npt.NDArray[np.float64],
+    child_point: npt.NDArray[np.float64],
+    robust_scale: float,
+) -> float:
+    r"""
+    :return: The summed Cauchy cost :math:`s^2 / 2 \log(1 + (r / s)^2)` of the
+        :func:`prior_residuals`, with :math:`s` the ``robust_scale``.
+    """
+    residuals = np.empty(5)
+    prior_residuals(
+        screw_axis,
+        is_revolute,
+        direction,
+        point,
+        pitch,
+        tangent_basis,
+        standard_deviations,
+        child_point,
+        residuals,
+    )
+    return float(
+        np.sum(0.5 * robust_scale**2 * np.log1p((residuals / robust_scale) ** 2))
+    )
+
+
+@njit(cache=True)
+def add_prior_equations(
+    screw_axis: npt.NDArray[np.float64],
+    is_revolute: bool,
+    direction: npt.NDArray[np.float64],
+    point: npt.NDArray[np.float64],
+    pitch: float,
+    tangent_basis: npt.NDArray[np.float64],
+    standard_deviations: npt.NDArray[np.float64],
+    child_point: npt.NDArray[np.float64],
+    robust_scale: float,
+    weight: float,
+    shared_hessian: npt.NDArray[np.float64],
+    shared_gradient: npt.NDArray[np.float64],
+) -> None:
+    """
+    Adds ``weight`` times the Gauss-Newton terms of :func:`prior_cost` to the screw axis
+    block of the shared equations, with the residuals' derivatives taken by central
+    differences and the Cauchy loss's iteratively reweighted curvature.
+    """
+    residuals = np.empty(5)
+    forward = np.empty(5)
+    backward = np.empty(5)
+    jacobian = np.empty((5, 6))
+    moved = screw_axis.copy()
+    prior_residuals(
+        screw_axis,
+        is_revolute,
+        direction,
+        point,
+        pitch,
+        tangent_basis,
+        standard_deviations,
+        child_point,
+        residuals,
+    )
+    for entry in range(6):
+        step = 1e-6 * max(1.0, abs(screw_axis[entry]))
+        moved[entry] = screw_axis[entry] + step
+        prior_residuals(
+            moved,
+            is_revolute,
+            direction,
+            point,
+            pitch,
+            tangent_basis,
+            standard_deviations,
+            child_point,
+            forward,
+        )
+        moved[entry] = screw_axis[entry] - step
+        prior_residuals(
+            moved,
+            is_revolute,
+            direction,
+            point,
+            pitch,
+            tangent_basis,
+            standard_deviations,
+            child_point,
+            backward,
+        )
+        moved[entry] = screw_axis[entry]
+        for index in range(5):
+            jacobian[index, entry] = (forward[index] - backward[index]) / (2 * step)
+    for index in range(5):
+        reweighting = 1 / (1 + (residuals[index] / robust_scale) ** 2)
+        for row in range(6):
+            shared_gradient[6 + row] += (
+                weight * jacobian[index, row] * reweighting * residuals[index]
+            )
+            for column in range(6):
+                shared_hessian[6 + row, 6 + column] += (
+                    weight
+                    * jacobian[index, row]
+                    * reweighting
+                    * jacobian[index, column]
+                )
+
+
 # %% The refinement
 @njit(cache=True)
 def summed_cost(
@@ -597,9 +764,20 @@ def summed_cost(
     position_deviation: float,
     orientation_deviation: float,
     loss_scale: float,
+    has_prior: bool,
+    is_revolute: bool,
+    prior_direction: npt.NDArray[np.float64],
+    prior_point: npt.NDArray[np.float64],
+    prior_pitch: float,
+    prior_tangent_basis: npt.NDArray[np.float64],
+    prior_standard_deviations: npt.NDArray[np.float64],
+    child_point: npt.NDArray[np.float64],
+    prior_robust_scale: float,
+    prior_weight: float,
 ) -> float:
     """
-    :return: The summed soft-L1 cost of the standardized errors.
+    :return: The summed soft-L1 cost of the standardized errors, plus ``prior_weight``
+        times the :func:`prior_cost` if ``has_prior``.
     """
     errors = np.empty((observed.shape[0], 6))
     predicted = np.empty((observed.shape[0], 4, 4))
@@ -614,6 +792,18 @@ def summed_cost(
         predicted,
     )
     cost = summed_soft_l1_cost(errors, loss_scale)
+    if has_prior:
+        cost += prior_weight * prior_cost(
+            screw_axis,
+            is_revolute,
+            prior_direction,
+            prior_point,
+            prior_pitch,
+            prior_tangent_basis,
+            prior_standard_deviations,
+            child_point,
+            prior_robust_scale,
+        )
     return cost
 
 
@@ -633,6 +823,16 @@ def refine(
     damping_increase: float,
     smallest_damping: float,
     largest_damping: float,
+    has_prior: bool,
+    is_revolute: bool,
+    prior_direction: npt.NDArray[np.float64],
+    prior_point: npt.NDArray[np.float64],
+    prior_pitch: float,
+    prior_tangent_basis: npt.NDArray[np.float64],
+    prior_standard_deviations: npt.NDArray[np.float64],
+    child_point: npt.NDArray[np.float64],
+    prior_robust_scale: float,
+    prior_weight: float,
 ) -> tuple[
     npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64], float
 ]:
@@ -666,6 +866,18 @@ def refine(
         predicted,
     )
     cost = summed_soft_l1_cost(errors, loss_scale)
+    if has_prior:
+        cost += prior_weight * prior_cost(
+            screw_axis,
+            is_revolute,
+            prior_direction,
+            prior_point,
+            prior_pitch,
+            prior_tangent_basis,
+            prior_standard_deviations,
+            child_point,
+            prior_robust_scale,
+        )
     shared_hessian = np.empty((12, 12))
     shared_gradient = np.empty(12)
     position_hessians = np.empty(count)
@@ -706,6 +918,21 @@ def refine(
             eliminated_hessian,
             eliminated_gradient,
         )
+        if has_prior:
+            add_prior_equations(
+                screw_axis,
+                is_revolute,
+                prior_direction,
+                prior_point,
+                prior_pitch,
+                prior_tangent_basis,
+                prior_standard_deviations,
+                child_point,
+                prior_robust_scale,
+                prior_weight,
+                shared_hessian,
+                shared_gradient,
+            )
         accepted = False
         converged = False
         while damping <= largest_damping:
@@ -738,6 +965,18 @@ def refine(
                 candidate_predicted,
             )
             candidate_cost = summed_soft_l1_cost(candidate_errors, loss_scale)
+            if has_prior:
+                candidate_cost += prior_weight * prior_cost(
+                    candidate_axis,
+                    is_revolute,
+                    prior_direction,
+                    prior_point,
+                    prior_pitch,
+                    prior_tangent_basis,
+                    prior_standard_deviations,
+                    child_point,
+                    prior_robust_scale,
+                )
             if candidate_cost < cost:
                 reference, positions, screw_axis = fixed_gauge(
                     candidate_reference,
