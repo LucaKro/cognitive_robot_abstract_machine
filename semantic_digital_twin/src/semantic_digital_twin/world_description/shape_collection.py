@@ -7,7 +7,6 @@ from __future__ import annotations
 import itertools
 import logging
 from dataclasses import dataclass, field
-from functools import cached_property
 
 import numpy as np
 import numpy.typing as npt
@@ -52,6 +51,65 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+@dataclass(kw_only=True, eq=False)
+class CombinedShape:
+    """
+    A shape as it was when it became part of a combined mesh.
+    """
+
+    mesh_source: tuple[Any, ...]
+    """
+    The :attr:`~semantic_digital_twin.world_description.geometry.Shape.mesh_source` of
+    the shape.
+    """
+
+    origin: npt.NDArray[np.float64]
+    """
+    The matrix of the shape's origin.
+    """
+
+    @classmethod
+    def from_shape(cls, *, shape: Shape) -> Self:
+        """
+        :param shape: The shape to remember as it is now.
+        """
+        return cls(mesh_source=shape.mesh_source, origin=shape.origin.to_np())
+
+    def matches(self, *, other: CombinedShape) -> bool:
+        """
+        :return: Whether both contribute the same mesh at the same place.
+        """
+        return self.mesh_source == other.mesh_source and np.array_equal(
+            self.origin, other.origin
+        )
+
+
+@dataclass(kw_only=True, eq=False)
+class CombinedMesh:
+    """
+    The mesh several shapes were combined into, and the shapes as they were then.
+    """
+
+    mesh: Trimesh
+    """
+    The combined mesh.
+    """
+
+    combined_shapes: list[CombinedShape]
+    """
+    The shapes the mesh was combined from, in their order.
+    """
+
+    def is_combined_from(self, *, combined_shapes: list[CombinedShape]) -> bool:
+        """
+        :return: Whether combining the shapes would lead to this mesh again.
+        """
+        return len(self.combined_shapes) == len(combined_shapes) and all(
+            before.matches(other=now)
+            for before, now in zip(self.combined_shapes, combined_shapes)
+        )
+
+
 @dataclass(kw_only=True)
 class ShapeCollection(SubclassJSONSerializer):
     """
@@ -66,6 +124,13 @@ class ShapeCollection(SubclassJSONSerializer):
     reference_frame: KinematicStructureEntity | None = None
     """
     Backreference to the kinematic structure entity this collection belongs to.
+    """
+
+    _last_combined_mesh: CombinedMesh | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    """
+    The mesh :attr:`combined_mesh` returned last.
     """
 
     @property
@@ -158,16 +223,36 @@ class ShapeCollection(SubclassJSONSerializer):
             shapes=[shape.copy_without_reference_frame() for shape in self.shapes]
         )
 
-    @cached_property
+    @property
     def combined_mesh(self) -> Trimesh:
         """
-        Combines all shapes into a single mesh, applying the respective transformations.
-        Shapes painted with the same texture image share it in the combined mesh.
+        All shapes as a single mesh, each placed at its origin.
+
+        It is the same object until a shape is added, removed, moved or changed. Shapes painted with the same
+        texture image share it in the combined mesh.
 
         .. warning:: The combined mesh shares the materials of textured shapes, so
             changing its material in place changes the shape's material too.
 
         :return: A single Trimesh representing the combined collision geometry.
+        """
+        combined_shapes = [
+            CombinedShape.from_shape(shape=shape) for shape in self.shapes
+        ]
+        if (
+            self._last_combined_mesh is None
+            or not self._last_combined_mesh.is_combined_from(
+                combined_shapes=combined_shapes
+            )
+        ):
+            self._last_combined_mesh = CombinedMesh(
+                mesh=self._combine_meshes(), combined_shapes=combined_shapes
+            )
+        return self._last_combined_mesh.mesh
+
+    def _combine_meshes(self) -> Trimesh:
+        """
+        :return: A new mesh made of all shapes, each placed at its origin.
         """
         transformed_meshes = []
         for shape in self.shapes:
