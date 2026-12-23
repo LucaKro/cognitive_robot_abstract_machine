@@ -129,6 +129,29 @@ holds a handle in a grasp that turns freely about the handle's bar reports the g
 the handle's, about that axis; leaving it unobserved keeps the fit from reading the gripper's orientation
 as the door's. The positions and the other axes still pin down the motion.
 
+A robot without a wrist force-torque sensor can still observe the handle rather than its own command:
+`DeflectionCorrection` takes the gripper's poses from the kinematics and the wrench estimated at the
+grasp, for example from joint efforts, and takes out how far the grasp gives under that wrench. It takes
+`WrenchesOnHandle`, the wrench the gripper exerts on the handle with its torque about the gripper's
+origin; an effort estimate gives the opposite, the wrench on the gripper, which
+`WrenchesOnHandle.from_wrenches_on_gripper` turns around. Its `HandleObservations` carry the noise and
+error correlation a hypothesis weighs them by; how far the joint itself strays from a screw is the
+joint's own `ModelError`, stated as for any other source. The kinematic poses alone echo what the robot
+was commanded to do, so a door the robot pushes along a straight line looks like a slide in them.
+
+The correction is as good as the stiffnesses it is given. In a simulated door pushed straight for 14 cm,
+a stiffness within 30 % of the true one still shows the hinge, while one twice the true one leaves half
+the deflection in, and most such pushes look like a slide again.
+
+A force bias that stays the same for a whole run offsets every pose alike. The fit absorbs it exactly:
+the axis line moves by the bias over the grasp's stiffness and the evidence stays as it is, so the
+line is uncertain by `axis_line_offset_standard_deviation` besides its covariance. A torque bias that
+turns with the gripper is absorbed the same way, in how the handle sits on the part, and moves nothing.
+What remains is a torque bias that stays the same in the parent's frame while the part turns, and any
+bias that changes with the arm's posture: they bend the observed motion, and nothing states them. The
+grasp's play is taken up along the force and taken out with the deflection; under a force no larger than
+its noise, its direction is uncertain.
+
 ```{code-cell} ipython3
 door_fit = ScrewMotionFit.fit(
     observations=PoseObservations(parent_T_child_stack=door_poses), noise=tracker_noise
