@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -63,9 +64,9 @@ class CombinedShape:
     the shape.
     """
 
-    origin: npt.NDArray[np.float64]
+    origin: HomogeneousTransformationMatrix3Dimensional
     """
-    The matrix of the shape's origin.
+    A copy of the shape's origin, which stays as it is when the shape is moved.
     """
 
     @classmethod
@@ -73,14 +74,14 @@ class CombinedShape:
         """
         :param shape: The shape to remember as it is now.
         """
-        return cls(mesh_source=shape.mesh_source, origin=shape.origin.to_np())
+        return cls(mesh_source=shape.mesh_source, origin=deepcopy(shape.origin))
 
     def matches(self, *, other: CombinedShape) -> bool:
         """
         :return: Whether both contribute the same mesh at the same place.
         """
-        return self.mesh_source == other.mesh_source and np.array_equal(
-            self.origin, other.origin
+        return self.mesh_source == other.mesh_source and self.origin.equivalent(
+            other=other.origin
         )
 
 
