@@ -9,6 +9,7 @@ import hashlib
 import logging
 import os
 import tempfile
+import weakref
 from dataclasses import dataclass, field
 from enum import StrEnum
 from importlib.resources import files
@@ -21,7 +22,6 @@ import giskardpy_bullet_bindings as bullet
 import numpy as np
 import numpy.typing as npt
 import trimesh
-from krrood.patterns.caching import memoize, clear_memoization_cache
 from semantic_digital_twin.collision_checking.collision_detector import (
     CollisionDetector,
     CollisionCheckingResult,
@@ -501,6 +501,15 @@ class BulletCollisionDetector(CollisionDetector):
     Defaults to VHACD; pass ``None`` to skip decomposition.
     """
 
+    _bullet_queries: weakref.WeakKeyDictionary[
+        CollisionMatrix,
+        dict[tuple[bullet.CollisionObject, bullet.CollisionObject], float],
+    ] = field(default_factory=weakref.WeakKeyDictionary, init=False)
+    """
+    The Bullet query of every collision matrix checked since the last reset, for as long
+    as the matrix itself is in use.
+    """
+
     def sync_world_model(self) -> None:
         self.reset_cache()
         self.clear()
@@ -548,13 +557,12 @@ class BulletCollisionDetector(CollisionDetector):
             self._body_of_object[collision_object.name] = body
         self.body_to_bullet_objects[body] = collision_objects
 
-    def reset_cache(self):
-        clear_memoization_cache(self)
+    def reset_cache(self) -> None:
+        self._bullet_queries.clear()
 
     def __hash__(self):
         return hash(id(self))
 
-    @memoize
     def collision_matrix_to_bullet_query(
         self, *, collision_matrix: CollisionMatrix
     ) -> dict[tuple[bullet.CollisionObject, bullet.CollisionObject], float]:
@@ -563,13 +571,18 @@ class BulletCollisionDetector(CollisionDetector):
         :return: Up to which distance each pair of collision objects is checked, where a
             body with collision spheres has one object per sphere.
         """
-        return {
+        query = self._bullet_queries.get(collision_matrix)
+        if query is not None:
+            return query
+        query = {
             object_pair: check.distance
             for check in collision_matrix.collision_checks
             for object_pair in product(
                 *(self.body_to_bullet_objects[body] for body in check.bodies())
             )
         }
+        self._bullet_queries[collision_matrix] = query
+        return query
 
     @memoize
     def prepare_bullet_query(

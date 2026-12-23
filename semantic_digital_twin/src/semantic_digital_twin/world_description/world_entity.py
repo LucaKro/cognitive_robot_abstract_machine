@@ -120,7 +120,13 @@ class WorldEntity(Symbol, HasName[PrefixedName]):
         if self._world is not None:
             self.add_to_world(world=self._world)
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
+        """
+        :return: Whether ``other`` is an entity of this entity's type with the same
+            hash.
+        """
+        if self is other:
+            return True
         if not isinstance(other, type(self)):
             # NotImplemented (instead of False) lets Python fall back to the
             # other operand's __eq__, so base_instance == subclass_instance

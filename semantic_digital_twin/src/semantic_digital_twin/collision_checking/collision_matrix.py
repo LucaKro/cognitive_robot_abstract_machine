@@ -121,7 +121,15 @@ class CollisionCheck(SubclassJSONSerializer):
     def __hash__(self):
         return hash((self.body_a, self.body_b))
 
-    def __eq__(self, other: CollisionCheck):
+    def __eq__(self, other: object) -> bool:
+        """
+        :return: Whether ``other`` is a check between the same bodies, whatever its
+            distance.
+        """
+        if not isinstance(other, CollisionCheck):
+            return NotImplemented
+        if self.body_a is other.body_a and self.body_b is other.body_b:
+            return True
         return self.body_a == other.body_a and self.body_b == other.body_b
 
     def bodies(self) -> tuple[Body, Body]:

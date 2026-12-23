@@ -15,6 +15,7 @@ from semantic_digital_twin.collision_checking.collision_manager import (
     CollisionManager,
     CollisionConsumer,
 )
+from semantic_digital_twin.collision_checking.exceptions import NoCollisionGroupError
 from semantic_digital_twin.world_description.world_entity import (
     Body,
     KinematicStructureEntity,
@@ -134,6 +135,13 @@ class CollisionGroupConsumer(CollisionConsumer, ABC):
     Collision groups defined by this post processor.
     """
 
+    _collision_group_of_entity: dict[KinematicStructureEntity, CollisionGroup] = field(
+        default_factory=dict, init=False
+    )
+    """
+    The group of every root and body of :attr:`collision_groups`.
+    """
+
     def on_world_model_update(self, *, world: World) -> None:
         self.update_collision_groups(world=world)
 
@@ -145,7 +153,9 @@ class CollisionGroupConsumer(CollisionConsumer, ABC):
         """
         body_to_robot = world.robot_body_to_robot_mapping
 
-        self.collision_groups = [CollisionGroup(root=world.root)]
+        root_group = CollisionGroup(root=world.root)
+        self.collision_groups = [root_group]
+        group_of_entity = {world.root: root_group}
         for parent, children in rustworkx.bfs_successors(
             world.kinematic_structure, world.root.index
         ):
@@ -154,10 +164,11 @@ class CollisionGroupConsumer(CollisionConsumer, ABC):
                 if parent_C_child.is_controlled or body_to_robot.get(
                     parent
                 ) != body_to_robot.get(child):
-                    self.collision_groups.append(CollisionGroup(root=child))
-                else:
-                    collision_group = self.get_collision_group(body=parent)
-                    collision_group.bodies.add(child)
+                    group_of_entity[child] = CollisionGroup(root=child)
+                    self.collision_groups.append(group_of_entity[child])
+                    continue
+                group_of_entity[child] = group_of_entity[parent]
+                group_of_entity[child].bodies.add(child)
 
         # Inspecting a body's geometry is expensive, so ask the world once.
         bodies_with_collision = set(world.bodies_with_collision)
@@ -167,15 +178,21 @@ class CollisionGroupConsumer(CollisionConsumer, ABC):
         self.collision_groups = [
             group for group in self.collision_groups if len(group.bodies) > 0
         ]
+        self._collision_group_of_entity = {
+            entity: group
+            for group in self.collision_groups
+            for entity in (group.root, *group.bodies)
+        }
 
     def get_collision_group(self, *, body: KinematicStructureEntity) -> CollisionGroup:
         """
-        Ever body belongs to at most one collision group.
+        Every body belongs to at most one collision group.
 
         :param body: the body for which to get the collision group.
         :return: the collision group for the given body.
+        :raises NoCollisionGroupError: If the body belongs to no collision group.
         """
-        for group in self.collision_groups:
-            if body in group:
-                return group
-        raise Exception(f"No collision group found for {body}")
+        group = self._collision_group_of_entity.get(body)
+        if group is None:
+            raise NoCollisionGroupError(entity=body)
+        return group
