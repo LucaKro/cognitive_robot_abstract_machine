@@ -66,6 +66,64 @@ class TracedShape:
 
 
 @dataclass(eq=False, kw_only=True)
+class TracedMesh:
+    """
+    Every collision shape in the scene of a ray tracer as a single mesh, each at the
+    pose it had when the mesh was made.
+    """
+
+    mesh: trimesh.Trimesh
+    """
+    The triangles of all shapes, those of one shape next to each other.
+    """
+
+    first_triangles: np.ndarray
+    """
+    The index in :attr:`mesh` of the first triangle of each shape, in ascending order.
+    """
+
+    bodies: list[Body]
+    """
+    The body each shape belongs to, in the order of :attr:`first_triangles`.
+    """
+
+    @classmethod
+    def from_scene(
+        cls, *, scene: Scene, traced_shapes: dict[str, TracedShape]
+    ) -> TracedMesh:
+        """
+        :param scene: A scene with at least one collision shape.
+        :param traced_shapes: The collision shapes in the scene, by the name of their
+            scene node.
+        """
+        mesh = trimesh.Trimesh(
+            **trimesh.triangles.to_kwargs(scene.triangles), process=False
+        )
+        node_names = scene.triangles_node
+        first_triangles = np.concatenate(
+            ([0], np.flatnonzero(node_names[1:] != node_names[:-1]) + 1)
+        )
+        return cls(
+            mesh=mesh,
+            first_triangles=first_triangles,
+            bodies=[
+                traced_shapes[node_name].body
+                for node_name in node_names[first_triangles]
+            ],
+        )
+
+    def find_bodies(self, *, triangle_indices: np.ndarray) -> list[Body]:
+        """
+        :param triangle_indices: Indices of triangles in :attr:`mesh`.
+        :return: The body each of the triangles belongs to.
+        """
+        shape_indices = (
+            np.searchsorted(self.first_triangles, triangle_indices, side="right") - 1
+        )
+        return [self.bodies[shape_index] for shape_index in shape_indices]
+
+
+@dataclass(eq=False, kw_only=True)
 class RayTracer:
     """
     Trace world geometry and render camera segmentation, depth, and color images.
@@ -91,6 +149,12 @@ class RayTracer:
     The collision shapes in the scene, by the name of their scene node.
     """
 
+    _traced_mesh: TracedMesh | None = field(default=None, init=False, repr=False)
+    """
+    The mesh rays are cast against, or ``None`` if none was made since the scene last
+    changed.
+    """
+
     scene: Scene = field(default_factory=Scene, init=False)
     """
     The trimesh scene used for ray tracing which mirrors the world.
@@ -113,6 +177,7 @@ class RayTracer:
             self._last_world_state,
         ):
             return
+        self._traced_mesh = None
         if self._last_world_model != model_version:
             self.update_shapes()
             self._last_world_model = model_version
@@ -442,11 +507,12 @@ class RayTracer:
             )
 
         ray_directions = target_points - origin_points
-        scene_geometry = trimesh.Trimesh(
-            **trimesh.triangles.to_kwargs(self.scene.triangles), process=False
-        )
+        if self._traced_mesh is None:
+            self._traced_mesh = TracedMesh.from_scene(
+                scene=self.scene, traced_shapes=self._traced_shapes
+            )
         hit_points, ray_indices, triangle_indices = (
-            scene_geometry.ray.intersects_location(
+            self._traced_mesh.mesh.ray.intersects_location(
                 origin_points, ray_directions, multiple_hits=multiple_hits
             )
         )
@@ -459,13 +525,10 @@ class RayTracer:
         ray_indices = ray_indices[valid_indices]
         triangle_indices = triangle_indices[valid_indices]
 
-        bodies = [
-            self._traced_shapes[node_name].body
-            for node_name in self.scene.triangles_node[triangle_indices]
-        ]
-
         return RayIntersections(
-            hit_points=hit_points, ray_indices=ray_indices, bodies=bodies
+            hit_points=hit_points,
+            ray_indices=ray_indices,
+            bodies=self._traced_mesh.find_bodies(triangle_indices=triangle_indices),
         )
 
     # %% Aligned RGB-D rendering
