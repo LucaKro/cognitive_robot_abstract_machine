@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from krrood.patterns.caching import clear_memoization_cache
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.exceptions import WorldHasNoUniqueRootError
 from semantic_digital_twin.world import World
@@ -115,3 +116,20 @@ def test_a_world_with_two_roots_that_never_had_one_has_no_root() -> None:
         )
 
     assert raised.value.possible_roots == bodies
+
+
+def test_the_root_can_be_read_while_a_body_is_only_partly_added() -> None:
+    world = World.create_with_root_body(root_body_name="root")
+    root = world.root
+    child = Body(name=PrefixedName(name="child"))
+
+    with world.modify_world():
+        world.add_body(body=child)
+        index_of_child = child.index
+        child.index = None
+        clear_memoization_cache(world)
+        root_seen_by_another_thread = world.root
+        child.index = index_of_child
+        world.add_connection(connection=FixedConnection(parent=root, child=child))
+
+    assert root_seen_by_another_thread is root

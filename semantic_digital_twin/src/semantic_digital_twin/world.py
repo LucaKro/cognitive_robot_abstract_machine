@@ -867,10 +867,12 @@ class World(HasSimulatorProperties, EuclideanSpace):
         if self.is_empty():
             return None
 
+        # an entity that another thread is adding has no index yet and no parent either
         possible_roots = [
-            node
-            for node in self.kinematic_structure_entities
-            if self.kinematic_structure.in_degree(node.index) == 0
+            entity
+            for entity in self.kinematic_structure_entities
+            if entity.index is None
+            or self.kinematic_structure.in_degree(entity.index) == 0
         ]
         if len(possible_roots) == 1:
             self._last_unique_root = possible_roots[0]
