@@ -7,7 +7,14 @@ from __future__ import annotations
 # %% Imports
 from dataclasses import dataclass
 
+from typing_extensions import TYPE_CHECKING
+
 from semantic_digital_twin.exceptions import UsageError
+
+if TYPE_CHECKING:
+    from semantic_digital_twin.articulation_estimation.priors import (
+        ArticulationPrior,
+    )
 
 
 # %% Observations
@@ -86,3 +93,42 @@ class TooFewObservationsForUncertaintyError(UsageError):
 
     def suggest_correction(self) -> str:
         return f"observe the child in at least {self.observable_parameter_count + 1} poses."
+
+
+# %% Hypotheses
+@dataclass(kw_only=True)
+class NoHypothesesError(UsageError):
+    """
+    Raised when competing hypotheses about a motion are made from no hypothesis at all,
+    so that none can be the most likely.
+    """
+
+    def error_message(self) -> str:
+        return "Competing hypotheses about a motion were made from no hypothesis."
+
+    def suggest_correction(self) -> str:
+        return "pass at least one hypothesis, such as one per kind of connection."
+
+
+@dataclass(kw_only=True)
+class UnfittedHypothesisError(UsageError):
+    """
+    Raised when the fit of a hypothesis about a motion is asked for before it was fitted
+    to any observations.
+    """
+
+    prior: ArticulationPrior
+    """
+    The belief of the hypothesis.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The hypothesis with the belief {self.prior} has not been fitted to any "
+            f"observations yet."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "update the hypothesis with the observed poses before asking for its fit."
+        )
