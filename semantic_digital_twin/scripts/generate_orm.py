@@ -39,6 +39,7 @@ from semantic_digital_twin.spatial_computations.forward_kinematics import (
 from semantic_digital_twin.testing import StateChangeCounter
 from semantic_digital_twin.spatial_computations.raytracer import (
     RayTracer,
+    TracedMesh,
     TracedShape,
 )
 from semantic_digital_twin.spatial_computations.sphere_approximation import (
@@ -70,6 +71,7 @@ ignore_classes = {
     StateChangeCounter,
     ForwardKinematicsManager,
     RayTracer,
+    TracedMesh,
     TracedShape,
     MeshFileStorage,
     SphereApproximationLossTerm,
