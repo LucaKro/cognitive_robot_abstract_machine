@@ -3373,6 +3373,90 @@ class ScrewAxis(RigidMotionRate):
 
 
 @dataclass(eq=False, init=False, repr=False, kw_only=True)
+class Wrench(VectorPair):
+    """
+    A wrench ``(m, f)``: a force :attr:`force` acting on a body together with a torque
+    :attr:`torque` about the origin of the reference frame, both along that frame's
+    axes, such as what a force/torque sensor measures :cite:p:`lynch2017modern`
+    (section 3.4).
+    """
+
+    def __init__(
+        self,
+        *,
+        torque: Vector3Dimensional | None = None,
+        force: Vector3Dimensional | None = None,
+        reference_frame: CartesianFrame3Dimensional | None = None,
+    ) -> None:
+        """
+        :param torque: The torque about the origin of the reference frame, including the
+            moment of :attr:`force` about it, in newton meters. Defaults to none.
+        :param force: The force, in newtons. Defaults to none.
+        :param reference_frame: The frame along whose axes both are given.
+        """
+        super().__init__(
+            rotational_part=torque,
+            translational_part=force,
+            reference_frame=reference_frame,
+        )
+
+    @classproperty
+    def _rotational_part_name(cls) -> str:
+        return "torque"
+
+    @classproperty
+    def _translational_part_name(cls) -> str:
+        return "force"
+
+    @property
+    def torque(self) -> Vector3Dimensional:
+        """
+        :return: The torque about the origin of the reference frame, in newton meters.
+        """
+        return self._rotational_part
+
+    @property
+    def force(self) -> Vector3Dimensional:
+        """
+        :return: The force, in newtons.
+        """
+        return self._translational_part
+
+    def apply_transformation(
+        self, *, transformation: HomogeneousTransformationMatrix3Dimensional
+    ) -> Self:
+        """
+        :param transformation: A rigid change whose child frame is this wrench's frame.
+        :return: The same wrench, given in the target frame of ``transformation``: both
+            parts turn, and the torque gains the moment of the force about the moved
+            origin, the transpose of the adjoint of the inverse change
+            :cite:p:`lynch2017modern` (section 3.4).
+        """
+        force = self._translational_part.apply_transformation(
+            transformation=transformation
+        )
+        torque = self._rotational_part.apply_transformation(
+            transformation=transformation
+        ) + transformation.translation.cross(other=force)
+        return self.from_parts(rotational_part=torque, translational_part=force)
+
+    def generalized_force(self, *, screw_axis: ScrewAxis) -> sm.Scalar:
+        """
+        :param screw_axis: The screw axis of a joint whose child the wrench acts on, in
+            the same reference frame.
+        :return: The force (sliding joint) or torque (turning joint) the wrench exerts
+            along the joint, the power it would deliver per unit of the joint's
+            velocity :cite:p:`lynch2017modern` (section 3.4).
+        :raises ReferenceFrameMismatchError: if the wrench and ``screw_axis`` are given
+            in different reference frames.
+        """
+        self._ensure_consistent_frame(spatial_objects=[self, screw_axis])
+        return screw_axis.rotation_per_unit_position.dot(
+            other=self.torque
+        ) + screw_axis.translation_per_unit_position.dot(other=self.force)
+
+
+@dataclass(eq=False, init=False, repr=False, kw_only=True)
 class Pose3Dimensional(
     SymbolicSpatialValue[HomogeneousTransformationMatrix3Dimensional],
     Pose,
