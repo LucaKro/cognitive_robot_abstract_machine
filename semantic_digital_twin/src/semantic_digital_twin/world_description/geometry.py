@@ -384,6 +384,14 @@ class Shape(ABC, SubclassJSONSerializer, HasSimulatorProperties):
         """
         return (self.mesh,)
 
+    def dye(self, *, color: Color) -> None:
+        """
+        Gives the shape, and the mesh it has from now on, a color.
+
+        :param color: The color to dye the shape with.
+        """
+        self.color = color
+
     def mesh_in_frame(
         self, *, target_frame: KinematicStructureEntity
     ) -> trimesh.Trimesh:
@@ -779,6 +787,18 @@ class Mesh(Shape):
             name=material_name, image=image, diffuse=Color().to_red_green_blue_opacity()
         )
         return mesh
+
+    def dye(self, *, color: Color) -> None:
+        """
+        Overrides :meth:`Shape.dye`: :attr:`mesh` becomes a new object, which shows
+        nothing of the colors, materials and textures the file gives the mesh.
+        """
+        super().dye(color=color)
+        dyed_mesh = self.mesh.copy(include_visual=False)
+        dyed_mesh.visual.vertex_colors = trimesh.visual.color.to_rgba(
+            color.to_red_green_blue_opacity()
+        )
+        self.mesh = dyed_mesh
 
     def scale_mesh(self, *, scale: Scale) -> trimesh.Trimesh:
         """

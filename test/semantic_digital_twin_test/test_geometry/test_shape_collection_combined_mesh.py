@@ -4,16 +4,21 @@ The combined mesh of a shape collection whose shapes change.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
+import trimesh
+from PIL import Image
 
-from krrood_image.color import Color
+from krrood_image.color import Color, NamedColor
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
 )
 from semantic_digital_twin.world_description.geometry import (
     Box,
     Cylinder,
+    Mesh,
     Scale,
     Shape,
     Sphere,
@@ -94,6 +99,62 @@ def test_combined_mesh_takes_the_colour_its_shapes_are_dyed_in(
     assert np.array_equal(
         shapes.combined_mesh.visual.vertex_colors, shape.mesh.visual.vertex_colors
     )
+
+
+# %% dyeing a loaded mesh
+
+
+@pytest.fixture
+def plain_mesh() -> Mesh:
+    """
+    A mesh loaded from a file that gives it no colour.
+    """
+    return Mesh.from_trimesh(mesh=trimesh.creation.box())
+
+
+@pytest.fixture
+def textured_mesh(tmp_path: Path) -> Mesh:
+    """
+    A mesh loaded from a file that paints it with a green texture.
+    """
+    texture_file = tmp_path / "green.png"
+    Image.new("RGB", (2, 2), (0, 255, 0)).save(texture_file)
+    box = trimesh.creation.box()
+    return Mesh.from_trimesh(
+        mesh=box,
+        uv=np.zeros((box.faces.size, 2)),
+        texture_file_path=str(texture_file),
+    )
+
+
+@pytest.mark.parametrize("mesh_fixture", ["plain_mesh", "textured_mesh"])
+@pytest.mark.parametrize("is_loaded_before", [True, False])
+@pytest.mark.parametrize("color", [NamedColor.RED.color, NamedColor.WHITE.color])
+def test_dyed_mesh_shows_only_the_colour_it_is_dyed_in(
+    mesh_fixture: str,
+    is_loaded_before: bool,
+    color: Color,
+    request: pytest.FixtureRequest,
+) -> None:
+    shape = request.getfixturevalue(mesh_fixture)
+    shapes = ShapeCollection(shapes=[shape])
+    if is_loaded_before:
+        shapes.combined_mesh
+
+    shapes.dye_shapes(color=color)
+
+    expected = trimesh.visual.color.to_rgba(color.to_red_green_blue_opacity())
+    for mesh in (shape.mesh, shapes.combined_mesh):
+        assert np.array_equal(np.unique(mesh.visual.vertex_colors, axis=0), [expected])
+
+
+def test_mesh_read_before_dyeing_keeps_its_colour(plain_mesh: Mesh) -> None:
+    mesh_before = plain_mesh.mesh
+    colors_before = mesh_before.visual.vertex_colors.copy()
+
+    ShapeCollection(shapes=[plain_mesh]).dye_shapes(color=NamedColor.RED.color)
+
+    assert np.array_equal(mesh_before.visual.vertex_colors, colors_before)
 
 
 # %% the combined mesh is reused while the shapes stay as they are
