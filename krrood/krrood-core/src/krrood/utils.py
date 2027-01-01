@@ -77,14 +77,27 @@ def shortest_inheritance_path_length(
     )
 
 
-def get_full_class_name(cls):
+def importable_module_name(module_name: str) -> str:
+    """
+    :param module_name: The name a module has in this process.
+    :return: The name any process can import the module by. A module run with
+        ``python -m`` is called ``__main__`` only in its own process; a script keeps
+        that name, having no other.
+    """
+    if module_name != "__main__":
+        return module_name
+    specification = sys.modules[module_name].__spec__
+    return module_name if specification is None else specification.name
+
+
+def get_full_class_name(cls: type) -> str:
     """
     Return the full name of a class, including the module name.
 
     :param cls: The class.
-    :return: The full name of the class
+    :return: The full name of the class, see :func:`importable_module_name`.
     """
-    return cls.__module__ + "." + cls.__name__
+    return importable_module_name(cls.__module__) + "." + cls.__name__
 
 
 def module_and_class_name(type_: type | _SpecialForm) -> str:
@@ -98,23 +111,26 @@ def module_and_class_name(type_: type | _SpecialForm) -> str:
 def get_module_of_type(type_: type | _SpecialForm) -> str:
     """
     :param type_: The type of which the module is obtained.
-    :return: The module name of the given type_.
+    :return: The module name of the given type_, see :func:`importable_module_name`.
     """
     if type_ is types.NoneType:
         return "types"
-    return type_.__module__
+    return importable_module_name(type_.__module__)
 
 
 def resolve_class_from_full_name(fully_qualified_class_name: str) -> type:
     """
     Import and return the class named by a fully qualified name of the form
     ``"module.submodule.ClassName"``, as written by :func:`get_full_class_name` or
-    :func:`module_and_class_name`.
+    :func:`module_and_class_name`. A class of the module this process runs is the one
+    already defined there.
 
     :param fully_qualified_class_name: The fully qualified class name.
     :return: The resolved class.
     """
     module_name, class_name = fully_qualified_class_name.rsplit(".", 1)
+    if module_name == importable_module_name("__main__"):
+        module_name = "__main__"
     module = importlib.import_module(module_name)
     return getattr(module, class_name)
 
