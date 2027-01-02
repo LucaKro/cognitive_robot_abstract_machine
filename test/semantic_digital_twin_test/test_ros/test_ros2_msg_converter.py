@@ -394,6 +394,17 @@ def test_a_textured_mesh_is_drawn_with_the_materials_of_its_file(cylinder_bot_wo
     assert marker.mesh_use_embedded_materials
 
 
+def test_a_dyed_textured_mesh_is_drawn_in_the_colour_it_is_dyed_in(cylinder_bot_world):
+    mesh = textured_chair(cylinder_bot_world)
+    color = Color.from_red_green_blue(red=1.0, green=0.0, blue=0.0)
+
+    mesh.dye(color=color)
+
+    marker = SemDTToRos2Converter.convert(data=mesh)
+    assert not marker.mesh_use_embedded_materials
+    assert marker.color == SemDTToRos2Converter.convert(data=color)
+
+
 def test_drawing_a_mesh_leaves_its_geometry_unloaded(cylinder_bot_world):
     """
     The marker refers to the mesh's file, so converting it must not keep the mesh's

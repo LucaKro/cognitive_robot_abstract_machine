@@ -315,7 +315,8 @@ class FileMeshToRos2Converter(ShapeToRos2Converter[Mesh]):
         :meth:`ShapeToRos2Converter.convert`, as a mesh resource marker at the mesh's
         file origin.
 
-        A textured mesh is drawn with its embedded materials instead of its color.
+        A textured mesh is drawn with its embedded materials instead of its color,
+        unless it was dyed.
         """
         marker = super().convert(data=data)
         marker.pose = PoseToRos2Converter.convert(data=data.file_origin.pose)
@@ -324,7 +325,7 @@ class FileMeshToRos2Converter(ShapeToRos2Converter[Mesh]):
         marker.scale.x = data.scale.x
         marker.scale.y = data.scale.y
         marker.scale.z = data.scale.z
-        if data.is_textured:
+        if data.is_textured and not data.is_dyed:
             marker.mesh_use_embedded_materials = True
             marker.color = ColorRGBA(r=0.0, g=0.0, b=0.0, a=0.0)
         else:

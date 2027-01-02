@@ -36,6 +36,7 @@ from krrood.patterns.caching import memoize
 from krrood.symbolic_math.symbolic_math import Matrix
 from krrood.utils import get_full_class_name
 from krrood.patterns.identifier_and_name import HasID, HasName
+from krrood_image.color import Color
 from krrood_spatial_math.cartesian_frame_3_dimensional import (
     CartesianFrame3Dimensional,
 )
@@ -697,6 +698,25 @@ class Body(KinematicStructureEntity):
             shapes.transform_all_shapes_to_own_frame()
         self.visual = visual
         self.collision = collision
+
+    @synchronized_attribute_modification
+    def dye_visual(self, *, color: Color) -> None:
+        """
+        Dye the :attr:`visual` shapes, recorded in the world's modification history like
+        :meth:`update_shapes`.
+
+        :param color: The color the shapes show from now on.
+        """
+        self.visual.dye_shapes(color=color)
+
+    @synchronized_attribute_modification
+    def dye_collision(self, *, color: Color) -> None:
+        """
+        Dye the :attr:`collision` shapes, recorded like :meth:`dye_visual`.
+
+        :param color: The color the shapes show from now on.
+        """
+        self.collision.dye_shapes(color=color)
 
     @synchronized_attribute_modification
     def update_collision_spheres(self, *, collision_spheres: ShapeCollection) -> None:

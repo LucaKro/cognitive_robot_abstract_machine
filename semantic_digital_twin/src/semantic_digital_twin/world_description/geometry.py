@@ -386,6 +386,14 @@ class Shape(ABC, SubclassJSONSerializer, HasSimulatorProperties):
         """
         return (self.mesh,)
 
+    def dye(self, *, color: Color) -> None:
+        """
+        Gives the shape, and the mesh it has from now on, a color.
+
+        :param color: The color to dye the shape with.
+        """
+        self.color = color
+
     def mesh_in_frame(
         self, *, target_frame: KinematicStructureEntity
     ) -> trimesh.Trimesh:
@@ -602,6 +610,12 @@ class Mesh(Shape):
     axes. MJCF describes it by a mesh's ``refpos`` and ``refquat``.
     """
 
+    is_dyed: bool = False
+    """
+    Whether the mesh shows :attr:`color` in place of every color, material and texture of
+    its file. Without it, a white :attr:`color` stands for the look of the file.
+    """
+
     @property
     def file_origin(self) -> HomogeneousTransformationMatrix3Dimensional:
         """
@@ -782,6 +796,26 @@ class Mesh(Shape):
         )
         return mesh
 
+    def dye(self, *, color: Color) -> None:
+        """
+        Overrides :meth:`Shape.dye`: :attr:`mesh` becomes a new object, which shows
+        nothing of the colors, materials and textures the file gives the mesh.
+        """
+        super().dye(color=color)
+        self.is_dyed = True
+        self.mesh = self._dyed_copy(mesh=self.mesh)
+
+    def _dyed_copy(self, *, mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+        """
+        :param mesh: The mesh to copy, left unchanged.
+        :return: A copy that shows nothing but :attr:`color`.
+        """
+        dyed_mesh = mesh.copy(include_visual=False)
+        dyed_mesh.visual.vertex_colors = trimesh.visual.color.to_rgba(
+            self.color.to_red_green_blue_opacity()
+        )
+        return dyed_mesh
+
     def scale_mesh(self, *, scale: Scale) -> trimesh.Trimesh:
         """
         Scales the mesh according to the given scale.
@@ -856,9 +890,11 @@ class Mesh(Shape):
         """
         mesh = self.unscaled_mesh
         mesh.apply_scale(self.scale.to_np())
+        if self.is_dyed:
+            return self._dyed_copy(mesh=mesh)
         # Apply the shape's color only when it was explicitly set, so a mesh's own
         # materials or per-vertex colors (e.g. from a .dae or from serialization)
-        # are preserved by default. dye_shapes still works as it sets a color.
+        # are preserved by default.
         if self.color != Color():
             mesh.visual.vertex_colors = trimesh.visual.color.to_rgba(
                 self.color.to_red_green_blue_opacity()
