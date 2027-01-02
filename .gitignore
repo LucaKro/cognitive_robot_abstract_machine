@@ -46,6 +46,7 @@ CMakeLists.txt.user
 *.pytest_cache/
 srv/_*.py
 *.pcd
+__pycache__/
 *.pyc
 *.pyo
 qtcreator-*
