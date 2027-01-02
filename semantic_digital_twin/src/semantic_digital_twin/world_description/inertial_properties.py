@@ -15,7 +15,9 @@ from krrood_spatial_math.spatial_types import Point3Dimensional, RotationMatrix
 from semantic_digital_twin.world_description.exceptions import (
     ArrayShapeError,
     AsymmetricInertiaTensorError,
+    LeftHandedPrincipalAxesError,
     NegativeMomentOfInertiaError,
+    PrincipalAxesNotOrthonormalError,
     ShapesEncloseNoVolume,
 )
 
@@ -112,8 +114,14 @@ class PrincipalMoments(NPVector3):
     principal axis.
     """
 
-    def __post_init__(self):
-        assert np.all(self.data >= 0), "Moments must be non-negative"
+    def __post_init__(self) -> None:
+        """
+        :raises ArrayShapeError: If the data is not a vector of three.
+        :raises NegativeMomentOfInertiaError: If a moment is negative.
+        """
+        super().__post_init__()
+        if not np.all(self.data >= 0):
+            raise NegativeMomentOfInertiaError(moments=self.data)
 
     @classmethod
     def from_values(cls, *, i1: float, i2: float, i3: float) -> Self:
@@ -133,14 +141,19 @@ class PrincipalAxes(NPMatrix3x3):
     principal moment of inertia.
     """
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """
+        :raises ArrayShapeError: If the data is not a matrix of three by three.
+        :raises PrincipalAxesNotOrthonormalError: If the axes are not perpendicular
+            vectors of length one.
+        :raises LeftHandedPrincipalAxesError: If the axes form a left-handed coordinate
+            system.
+        """
         super().__post_init__()
-        assert np.allclose(self.data.T @ self.data, np.eye(3), atol=1e-10), (
-            "Principal axes must be orthonormal"
-        )
-        assert np.isclose(np.linalg.det(self.data), 1.0, atol=1e-10), (
-            "Principal axes must form a right-handed coordinate system"
-        )
+        if not np.allclose(self.data.T @ self.data, np.eye(3), atol=1e-10):
+            raise PrincipalAxesNotOrthonormalError(axes=self.data)
+        if not np.isclose(np.linalg.det(self.data), 1.0, atol=1e-10):
+            raise LeftHandedPrincipalAxesError(axes=self.data)
 
     def T(self) -> Self:
         return PrincipalAxes(data=self.data.T)

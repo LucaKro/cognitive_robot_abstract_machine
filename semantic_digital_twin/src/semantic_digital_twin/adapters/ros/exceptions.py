@@ -257,3 +257,28 @@ class NoMessageReceivedError(DataclassException):
 
     def suggest_correction(self) -> str:
         return "Make sure a node publishes on the topic, or wait longer."
+
+
+@dataclass(kw_only=True)
+class NoUniqueTfRootError(DataclassException):
+    """
+    Raised when the root of the tf tree is asked for while there is no tf tree, or more
+    than one.
+    """
+
+    tf_roots: list[str]
+    """
+    The root frames of the tf trees that were found.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Expected one tf tree, but found {len(self.tf_roots)}, with the roots "
+            f"{self.tf_roots}."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check that every tf publisher is running and that a transform connects "
+            "their trees."
+        )

@@ -61,6 +61,20 @@ class MissingMobileBaseError(RobotPartValidationError):
 
 
 @dataclass(kw_only=True)
+class MissingMountingTableError(RobotPartValidationError):
+    """
+    Raised when a robot bolted onto a table has no table attached.
+    """
+
+    def error_message(self) -> str:
+        """
+        Overrides :meth:`RobotPartValidationError.error_message`: names the missing
+        table.
+        """
+        return f"{type(self.robot_part).__name__} has no table it is mounted on."
+
+
+@dataclass(kw_only=True)
 class MissingTorsoError(RobotPartValidationError):
     """
     Raised when a robot part has no torso attached.

@@ -23,7 +23,9 @@ from semantic_digital_twin.world_description.inertial_properties import (
 from semantic_digital_twin.world_description.exceptions import (
     ArrayShapeError,
     AsymmetricInertiaTensorError,
+    LeftHandedPrincipalAxesError,
     NegativeMomentOfInertiaError,
+    PrincipalAxesNotOrthonormalError,
 )
 
 moments_and_axes_values = [
@@ -174,3 +176,28 @@ def test_an_inertia_tensor_rejects_an_asymmetric_matrix():
         InertiaTensor(
             data=np.array([[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
         )
+
+
+def test_principal_moments_reject_a_negative_moment() -> None:
+    with pytest.raises(NegativeMomentOfInertiaError):
+        PrincipalMoments.from_values(i1=1.0, i2=-1.0, i3=1.0)
+
+
+def test_principal_moments_reject_a_moment_that_is_no_number() -> None:
+    with pytest.raises(NegativeMomentOfInertiaError):
+        PrincipalMoments.from_values(i1=1.0, i2=np.nan, i3=1.0)
+
+
+def test_principal_moments_reject_an_array_of_another_shape() -> None:
+    with pytest.raises(ArrayShapeError):
+        PrincipalMoments(data=np.ones(4))
+
+
+def test_principal_axes_reject_axes_that_are_not_orthonormal() -> None:
+    with pytest.raises(PrincipalAxesNotOrthonormalError):
+        PrincipalAxes(data=2 * np.eye(3))
+
+
+def test_principal_axes_reject_a_left_handed_coordinate_system() -> None:
+    with pytest.raises(LeftHandedPrincipalAxesError):
+        PrincipalAxes(data=np.diag([1.0, 1.0, -1.0]))

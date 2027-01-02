@@ -34,6 +34,9 @@ from semantic_digital_twin.adapters.multi_sim import (
 from semantic_digital_twin.adapters.package_resolver import PackageUriResolver
 from semantic_digital_twin.world_source import WorldModelParser
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.adapters.exceptions import (
+    ActuatedJointWithoutSingleDegreeOfFreedomError,
+)
 from semantic_digital_twin.exceptions import WorldEntityNotFoundError
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
@@ -784,6 +787,8 @@ class MJCFParser(WorldModelParser):
         Parse a Mujoco actuator and add it to the world.
 
         :param mujoco_actuator: The Mujoco actuator to parse.
+        :raises ActuatedJointWithoutSingleDegreeOfFreedomError: If the actuator drives a
+            joint that does not have exactly one degree of freedom.
         """
         actuator_name = mujoco_actuator.name
         if mujoco_actuator.trntype not in [
@@ -799,9 +804,12 @@ class MJCFParser(WorldModelParser):
             joint_name = mujoco_actuator.target
             connection = self.world.get_connection_by_name(name=joint_name)
             dofs = list(connection.dofs)
-            assert len(dofs) == 1, (
-                f"Actuator {actuator_name} is associated with joint {joint_name} which has {len(connection.dofs)} DOFs, but only single-DOF joints are supported for actuators."
-            )
+            if len(dofs) != 1:
+                raise ActuatedJointWithoutSingleDegreeOfFreedomError(
+                    actuator_name=actuator_name,
+                    joint_name=joint_name,
+                    degree_of_freedom_count=len(dofs),
+                )
             actuator.add_dof(dof=dofs[0])
         else:
             actuator.add_dof(

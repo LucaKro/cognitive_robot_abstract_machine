@@ -130,3 +130,61 @@ class DisabledPairsWithoutMatchingReasons(UsageError):
             sorted(body.name.name for body in collision_check.bodies())
             for collision_check in collision_checks
         ]
+
+
+@dataclass(kw_only=True)
+class ActuatedJointWithoutSingleDegreeOfFreedomError(ParsingError):
+    """
+    Raised when an actuator of an MJCF file drives a joint that does not have exactly
+    one degree of freedom, such as a free joint.
+    """
+
+    actuator_name: str
+    """
+    The name of the actuator.
+    """
+
+    joint_name: str
+    """
+    The name of the joint it drives.
+    """
+
+    degree_of_freedom_count: int
+    """
+    How many degrees of freedom the joint has.
+    """
+
+    def error_message(self) -> str:
+        """
+        Overrides :meth:`ParsingError.error_message`: names the actuator and its joint.
+        """
+        return (
+            f"The actuator '{self.actuator_name}' drives the joint '{self.joint_name}', "
+            f"which has {self.degree_of_freedom_count} degrees of freedom."
+        )
+
+    def suggest_correction(self) -> str:
+        """
+        Overrides :meth:`ParsingError.suggest_correction`: names the joints an actuator
+        can drive.
+        """
+        return "Let the actuator drive a hinge or slide joint."
+
+
+@dataclass(kw_only=True)
+class NonPositiveMassError(UsageError):
+    """
+    Raised when the inertia of a body without a positive mass is converted for a
+    simulator.
+    """
+
+    mass: float
+    """
+    The mass that was given.
+    """
+
+    def error_message(self) -> str:
+        return f"A mass of {self.mass} kg was given, but a mass has to be positive."
+
+    def suggest_correction(self) -> str:
+        return "Give the body a mass above zero."

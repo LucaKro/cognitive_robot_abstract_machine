@@ -45,6 +45,7 @@ from semantic_digital_twin.robots.exceptions import (
     MissingInputSourceError,
     MissingLidarError,
     MissingMobileBaseError,
+    MissingMountingTableError,
     MissingNeckError,
     MissingSensorsError,
     MissingTorsoError,
@@ -756,8 +757,13 @@ class HasMountingTable(
     The table the robot is mounted on.
     """
 
-    def validate(self):
-        assert self.table is not None, "Expected table, got None"
+    def validate(self) -> None:
+        """
+        :raises MissingMountingTableError: If no table is attached.
+        """
+        if self.table is None:
+            raise MissingMountingTableError(robot_part=self)
+        super().validate()
 
 
 @dataclass(eq=False, kw_only=True)
