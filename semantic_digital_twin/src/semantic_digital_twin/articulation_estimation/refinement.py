@@ -1,6 +1,7 @@
 """
-The robust least squares refinement of a screw motion: damped Gauss-Newton steps that
-solve for the shared pose and screw axis first and then for each position on its own.
+The refinement of a motion along a screw axis by robust least squares, optionally pulled
+towards a prior on its axis: damped Gauss-Newton steps that solve for the shared pose
+and screw axis first and then for each position on its own.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
-from typing_extensions import TYPE_CHECKING
+from typing_extensions import TYPE_CHECKING, Self
 
 from semantic_digital_twin.articulation_estimation import screw_motion_least_squares
 from semantic_digital_twin.articulation_estimation.observations import (
@@ -21,6 +22,9 @@ from semantic_digital_twin.articulation_estimation.observations import (
 if TYPE_CHECKING:
     from semantic_digital_twin.articulation_estimation.fits import (
         ScrewMotionParameters,
+    )
+    from semantic_digital_twin.articulation_estimation.priors import (
+        ArticulationPrior,
     )
 
 
@@ -167,7 +171,9 @@ class LinearizedPoseErrors:
 @dataclass(kw_only=True)
 class ScrewMotionRefinement:
     """
-    Levenberg-Marquardt on the summed :class:`SoftL1Loss` of the standardized errors.
+    Levenberg-Marquardt on the summed :class:`SoftL1Loss` of the standardized errors,
+    plus :attr:`prior_weight` times the robust cost of the screw axis against
+    :attr:`prior`.
 
     All positions are free; after each step the motion is reparametrized to the first
     position zero and a screw axis of unit length, which changes no prediction.
@@ -186,6 +192,16 @@ class ScrewMotionRefinement:
     loss: SoftL1Loss
     """
     The loss of each standardized error.
+    """
+
+    prior: ArticulationPrior | None = None
+    """
+    The belief about the screw axis the refinement is pulled towards, if any.
+    """
+
+    prior_weight: float = 0.0
+    """
+    The factor on the prior's cost: the correlation time of the observations' errors.
     """
 
     relative_cost_tolerance: float = 1e-8
@@ -299,6 +315,7 @@ class ScrewMotionRefinement:
             self.damping_increase,
             self.smallest_damping,
             self.largest_damping,
+            *self.prior_term.to_tuple(),
         )
         return replace(
             parameters,
@@ -310,7 +327,8 @@ class ScrewMotionRefinement:
     def summed_loss(self, *, parameters: ScrewMotionParameters) -> float:
         """
         :param parameters: A motion.
-        :return: The summed loss of its standardized errors.
+        :return: The summed loss of its standardized errors, plus :attr:`prior_weight`
+            times the prior's cost.
         """
         return screw_motion_least_squares.summed_cost(
             self.observations.parent_T_child_stack,
@@ -320,4 +338,139 @@ class ScrewMotionRefinement:
             self.noise.position_standard_deviation,
             self.noise.orientation_standard_deviation,
             self.loss.scale,
+            *self.prior_term.to_tuple(),
+        )
+
+    @property
+    def prior_term(self) -> PriorTerm:
+        """
+        The prior's part of the summed loss, stated at the child's first observed
+        position.
+        """
+        child_point = self.observations.parent_T_child_stack[0, :3, 3]
+        if self.prior is None:
+            return PriorTerm.absent(child_point=child_point)
+        return PriorTerm(
+            is_present=True,
+            is_revolute=self.prior.is_revolute,
+            direction=self.prior.direction,
+            axis_point=self.prior.axis_point,
+            pitch=self.prior.pitch,
+            tangent_basis=self.prior.tangent_basis,
+            standard_deviations=self.prior.standard_deviations,
+            child_point=child_point,
+            robust_scale=self.prior.robust_scale,
+            weight=self.prior_weight,
+        )
+
+
+# %% The prior's part of the loss
+@dataclass(kw_only=True)
+class PriorTerm:
+    """
+    The numbers of a prior's part of the summed loss, see :func:`~semantic_digital_twin.
+
+    articulation_estimation.screw_motion_least_squares.prior_cost`.
+    """
+
+    is_present: bool
+    """
+    Whether the loss has a prior's part at all.
+    """
+
+    is_revolute: bool
+    """
+    See :attr:`ArticulationPrior.is_revolute`.
+    """
+
+    direction: npt.NDArray[np.float64]
+    """
+    See :attr:`ArticulationPrior.direction`.
+    """
+
+    axis_point: npt.NDArray[np.float64]
+    """
+    See :attr:`ArticulationPrior.axis_point`.
+    """
+
+    pitch: float
+    """
+    See :attr:`ArticulationPrior.pitch`.
+    """
+
+    tangent_basis: npt.NDArray[np.float64]
+    """
+    See :attr:`ArticulationPrior.tangent_basis`.
+    """
+
+    standard_deviations: npt.NDArray[np.float64]
+    """
+    See :attr:`ArticulationPrior.standard_deviations`.
+    """
+
+    child_point: npt.NDArray[np.float64]
+    """
+    The point of the child whose motion the prior's residuals compare, in the parent
+    frame.
+    """
+
+    robust_scale: float
+    """
+    See :attr:`ArticulationPrior.robust_scale`.
+    """
+
+    weight: float
+    """
+    The factor on the prior's cost.
+    """
+
+    @classmethod
+    def absent(cls, *, child_point: npt.NDArray[np.float64]) -> Self:
+        """
+        :param child_point: The child's first observed position.
+        :return: The part of a loss without a prior, which adds nothing.
+        """
+        return cls(
+            is_present=False,
+            is_revolute=False,
+            direction=np.zeros(3),
+            axis_point=np.zeros(3),
+            pitch=0.0,
+            tangent_basis=np.zeros((2, 3)),
+            standard_deviations=np.ones(4),
+            child_point=child_point,
+            robust_scale=1.0,
+            weight=0.0,
+        )
+
+    def to_tuple(
+        self,
+    ) -> tuple[
+        bool,
+        bool,
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        float,
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        float,
+        float,
+    ]:
+        """
+        :return: The numbers in the order the compiled functions of
+            :mod:`~semantic_digital_twin.articulation_estimation.screw_motion_least_squares`
+            take them, which accept no keywords.
+        """
+        return (
+            self.is_present,
+            self.is_revolute,
+            self.direction,
+            self.axis_point,
+            self.pitch,
+            self.tangent_basis,
+            self.standard_deviations,
+            self.child_point,
+            self.robust_scale,
+            self.weight,
         )
