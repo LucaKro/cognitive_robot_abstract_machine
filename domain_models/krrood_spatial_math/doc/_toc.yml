@@ -8,6 +8,7 @@ parts:
   chapters:
     - file: frames_and_transformations
     - file: rates_of_motion
+    - file: wrenches
 - caption: References
   chapters:
     - file: autoapi/index
