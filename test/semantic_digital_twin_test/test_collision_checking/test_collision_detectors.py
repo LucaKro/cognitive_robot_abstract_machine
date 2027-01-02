@@ -1,8 +1,11 @@
+import gc
 import itertools
+import weakref
 
 import pytest
 
 from semantic_digital_twin.collision_checking.collision_matrix import (
+    CollisionCheck,
     CollisionMatrix,
 )
 from semantic_digital_twin.collision_checking.pybullet_collision_detector import (
@@ -141,3 +144,27 @@ def test_all_collisions(world_setup_simple, collision_detector):
     ).contacts
     assert len(collisions) == 1
     assert {collisions[0].body_a, collisions[0].body_b} == {body1, body2}
+
+
+# %% checked collision matrices
+
+
+def test_checked_collision_matrix_is_not_kept_alive(world_setup_simple):
+    """
+    Checking a collision matrix does not keep it in memory once nothing else refers to
+    it, however many matrices are checked over the lifetime of the detector.
+    """
+    world, body1, body2, body3, body4, body5 = world_setup_simple
+    detector = BulletCollisionDetector(_world=world)
+    collision_matrix = CollisionMatrix(
+        collision_checks={
+            CollisionCheck.create_and_validate(body_a=body1, body_b=body2, distance=0.0)
+        }
+    )
+    detector.check_collisions(collision_matrix=collision_matrix)
+    reference_to_collision_matrix = weakref.ref(collision_matrix)
+
+    del collision_matrix
+    gc.collect()
+
+    assert reference_to_collision_matrix() is None
