@@ -1415,24 +1415,11 @@ class AxisAlignedBox(BoundsInterface[PointT], ABC):
     implemented here once; each subclass keeps its own fields (their count differs) and
     the extras that are genuinely dimension-specific (``bloat``, ``dimensions``,
     ``center``, ...).
-    """
 
-    @staticmethod
-    def _interval(
-        *, minimum: float, maximum: float, origin_component: Any
-    ) -> SimpleInterval:
-        """
-        :param minimum: The lower bound, relative to ``origin_component``.
-        :param maximum: The upper bound, relative to ``origin_component``.
-        :param origin_component: The origin's coordinate along this axis.
-        :return: The absolute interval this axis spans.
-        """
-        return SimpleInterval.from_data(
-            lower=float(origin_component + minimum),
-            upper=float(origin_component + maximum),
-            left=Bound.CLOSED,
-            right=Bound.CLOSED,
-        )
+    A box is aligned with the axes of its origin. Its intervals, corners, events and
+    :meth:`contains` are given in the reference frame of the origin; where the origin is
+    rotated, they are those of the smallest box around it aligned with that frame.
+    """
 
     @classmethod
     @abstractmethod
@@ -1445,11 +1432,36 @@ class AxisAlignedBox(BoundsInterface[PointT], ABC):
 
     @property
     @abstractmethod
-    def _ordered_intervals(self) -> tuple[SimpleInterval, ...]:
+    def _intervals_along_origin(self) -> tuple[SimpleInterval, ...]:
         """
-        :return: This box's interval along each of :meth:`axes`, in the same order.
+        :return: The interval this box spans along each of :meth:`axes` of its origin,
+            relative to it, in the same order.
         """
         raise NotImplementedError
+
+    @property
+    def _ordered_intervals(self) -> tuple[SimpleInterval, ...]:
+        """
+        :return: The interval this box spans along each of :meth:`axes` of its origin's
+            reference frame, in the same order.
+        """
+        intervals = []
+        for *rotation, translation in self.origin.to_list()[: self.dimensionality()]:
+            # an axis without a part in this one is left out, as 0 * inf is NaN
+            extents = [
+                sorted((factor * interval.lower, factor * interval.upper))
+                for factor, interval in zip(rotation, self._intervals_along_origin)
+                if factor != 0
+            ]
+            intervals.append(
+                SimpleInterval.from_data(
+                    lower=translation + sum(lower for lower, _ in extents),
+                    upper=translation + sum(upper for _, upper in extents),
+                    left=Bound.CLOSED,
+                    right=Bound.CLOSED,
+                )
+            )
+        return tuple(intervals)
 
     @classmethod
     def dimensionality(cls) -> int:
@@ -1626,21 +1638,28 @@ class AxisAlignedBox(BoundsInterface[PointT], ABC):
         """
         Compute the intersection of two bounding boxes.
 
-        :param other: The other bounding box.
-        :return: The intersection of the two bounding boxes or None if they do not
-            intersect.
+        :param other: The other bounding box, of which the smallest box around it
+            aligned with this box is intersected.
+        :return: The intersection of the two bounding boxes, relative to the origin of
+            this box, or None if they do not intersect.
         """
         other_in_same_frame = other.transform_to_origin(
             reference_T_new_origin=self.origin
         )
-        result = self.simple_event.intersection_with(
-            other=other_in_same_frame.simple_event
-        )
-        if result.is_empty():
+        overlaps = [
+            own_interval.intersection_with(other=other_interval)
+            for own_interval, other_interval in zip(
+                self._intervals_along_origin,
+                other_in_same_frame._intervals_along_origin,
+            )
+        ]
+        if any(overlap.is_empty() for overlap in overlaps):
             return None
-        return self.__class__.from_simple_event(
-            simple_event=result, origin=self.origin
-        )[0]
+        return self.from_array_bounds(
+            lower=[overlap.lower for overlap in overlaps],
+            upper=[overlap.upper for overlap in overlaps],
+            origin=self.origin,
+        )
 
 
 @dataclass(eq=False, kw_only=True)
@@ -1695,35 +1714,48 @@ class VolumetricBoundingBox(AxisAlignedBox[Point3Dimensional]):
         return (SpatialVariables.x, SpatialVariables.y, SpatialVariables.z)
 
     @property
-    def _ordered_intervals(self) -> tuple[SimpleInterval, ...]:
-        return (self.x_interval, self.y_interval, self.z_interval)
+    def _intervals_along_origin(self) -> tuple[SimpleInterval, ...]:
+        return (
+            SimpleInterval.from_data(
+                lower=self.min_x,
+                upper=self.max_x,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
+            SimpleInterval.from_data(
+                lower=self.min_y,
+                upper=self.max_y,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
+            SimpleInterval.from_data(
+                lower=self.min_z,
+                upper=self.max_z,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
+        )
 
     @property
     def x_interval(self) -> SimpleInterval:
         """
         :return: The x interval of the bounding box.
         """
-        return self._interval(
-            minimum=self.min_x, maximum=self.max_x, origin_component=self.origin.x
-        )
+        return self._ordered_intervals[0]
 
     @property
     def y_interval(self) -> SimpleInterval:
         """
         :return: The y interval of the bounding box.
         """
-        return self._interval(
-            minimum=self.min_y, maximum=self.max_y, origin_component=self.origin.y
-        )
+        return self._ordered_intervals[1]
 
     @property
     def z_interval(self) -> SimpleInterval:
         """
         :return: The z interval of the bounding box.
         """
-        return self._interval(
-            minimum=self.min_z, maximum=self.max_z, origin_component=self.origin.z
-        )
+        return self._ordered_intervals[2]
 
     @property
     def scale(self) -> Scale:
@@ -1764,9 +1796,7 @@ class VolumetricBoundingBox(AxisAlignedBox[Point3Dimensional]):
         :return: The center point of the bounding box, in the same frame as ``origin``.
         """
         return Point3Dimensional(
-            self.x_interval.center(),
-            self.y_interval.center(),
-            self.z_interval.center(),
+            *(interval.center() for interval in self._ordered_intervals),
             reference_frame=self.origin.reference_frame,
         )
 
@@ -1949,26 +1979,14 @@ class VolumetricBoundingBox(AxisAlignedBox[Point3Dimensional]):
 
     def to_box(self) -> Box:
         """
-        :return: The box this bounding box spans, placed at its origin.
+        :return: The box this bounding box spans, aligned with its origin.
         """
-        scale = Scale(
-            x=self.max_x - self.min_x,
-            y=self.max_y - self.min_y,
-            z=self.max_z - self.min_z,
+        origin_T_center = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=(self.max_x + self.min_x) / 2,
+            y=(self.max_y + self.min_y) / 2,
+            z=(self.max_z + self.min_z) / 2,
         )
-        x = (self.max_x + self.min_x) / 2 + float(self.origin.x)
-        y = (self.max_y + self.min_y) / 2 + float(self.origin.y)
-        z = (self.max_z + self.min_z) / 2 + float(self.origin.z)
-        origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=x,
-            y=y,
-            z=z,
-            roll=0,
-            pitch=0,
-            yaw=0,
-            reference_frame=self.origin.reference_frame,
-        )
-        return Box(origin=origin, scale=scale)
+        return Box(origin=self.origin @ origin_T_center, scale=self.scale)
 
     def __eq__(self, other: VolumetricBoundingBox) -> bool:
         return (
@@ -2025,26 +2043,35 @@ class PlanarBoundingBox(AxisAlignedBox[Point2Dimensional]):
         return (SpatialVariables.x, SpatialVariables.y)
 
     @property
-    def _ordered_intervals(self) -> tuple[SimpleInterval, ...]:
-        return (self.x_interval, self.y_interval)
+    def _intervals_along_origin(self) -> tuple[SimpleInterval, ...]:
+        return (
+            SimpleInterval.from_data(
+                lower=self.min_x,
+                upper=self.max_x,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
+            SimpleInterval.from_data(
+                lower=self.min_y,
+                upper=self.max_y,
+                left=Bound.CLOSED,
+                right=Bound.CLOSED,
+            ),
+        )
 
     @property
     def x_interval(self) -> SimpleInterval:
         """
         :return: The x interval of the bounding box.
         """
-        return self._interval(
-            minimum=self.min_x, maximum=self.max_x, origin_component=self.origin.x
-        )
+        return self._ordered_intervals[0]
 
     @property
     def y_interval(self) -> SimpleInterval:
         """
         :return: The y interval of the bounding box.
         """
-        return self._interval(
-            minimum=self.min_y, maximum=self.max_y, origin_component=self.origin.y
-        )
+        return self._ordered_intervals[1]
 
     @property
     def depth(self) -> float:
@@ -2074,8 +2101,7 @@ class PlanarBoundingBox(AxisAlignedBox[Point2Dimensional]):
         :return: The center of the bounding box, in the same frame as ``origin``.
         """
         return Point2Dimensional(
-            self.x_interval.center(),
-            self.y_interval.center(),
+            *(interval.center() for interval in self._ordered_intervals),
             reference_frame=self.origin.reference_frame,
         )
 
