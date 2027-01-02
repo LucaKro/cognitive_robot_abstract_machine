@@ -328,6 +328,31 @@ def test_the_favored_belief_and_its_alternatives_share_the_prior_probability(
     )
 
 
+def test_the_favored_belief_starts_at_even_odds_by_default(
+    tracker_noise: ObservationNoise,
+):
+    """
+    Without a stated trust in the favored belief, it is as probable before any
+    observation as all alternatives together.
+    """
+    motion = screw_motions()["revolute"]
+    beliefs = [
+        true_belief(motion=motion, direction_degrees=degrees, line=0.05)
+        for degrees in (5.0, 10.0, 20.0)
+    ]
+    hypotheses = ScrewMotionHypotheses.from_favored_belief(
+        favored=beliefs[0],
+        alternatives=beliefs[1:],
+        noise=tracker_noise,
+        model_error=ModelError.none(),
+        error_correlation=KnownErrorCorrelation.motion_capture_at_100_hz(),
+    )
+    favored, *alternatives = hypotheses.hypotheses
+    assert favored.prior_probability == pytest.approx(
+        sum(alternative.prior_probability for alternative in alternatives)
+    )
+
+
 def test_listing_more_beliefs_of_a_kind_does_not_make_it_more_probable():
     """
     Two hinges and one slide share a probability so that the hinges together have as
