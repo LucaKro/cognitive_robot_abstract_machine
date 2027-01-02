@@ -39,7 +39,7 @@ def tracker_noise() -> ObservationNoise:
     """
     The noise of a good motion tracker: a millimeter and a quarter of a degree.
     """
-    return ObservationNoise(
+    return ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
 
@@ -211,7 +211,7 @@ def test_a_belief_counts_more_the_longer_the_errors_stay_correlated():
     pulls the fit of a short motion further towards it.
     """
     motion = replace(screw_motions()["revolute"], positions=np.linspace(0.0, 0.1, 12))
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.003, orientation_standard_deviation=0.02
     )
     observations = motion.observe(noise=noise, seed=3)
@@ -285,7 +285,7 @@ def test_a_right_belief_pulls_the_fit_of_a_short_motion_towards_it():
     lies closer to it than the fit without.
     """
     motion = replace(screw_motions()["revolute"], positions=np.linspace(0.0, 0.1, 12))
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.003, orientation_standard_deviation=0.02
     )
     observations = motion.observe(noise=noise, seed=3)
@@ -310,7 +310,7 @@ def test_a_belief_in_a_slide_keeps_a_noisy_slide_from_turning():
     short, noisy slide from explaining the noise as a turn about a far axis.
     """
     motion = replace(screw_motions()["prismatic"], positions=np.linspace(0.0, 0.05, 12))
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.003, orientation_standard_deviation=0.02
     )
     observations = motion.observe(noise=noise, seed=5)

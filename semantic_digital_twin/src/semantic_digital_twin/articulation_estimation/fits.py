@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
-from scipy.spatial.transform import RigidTransform
+from scipy.spatial.transform import RigidTransform, Rotation
 from typing_extensions import TYPE_CHECKING, Self
 
 from krrood.patterns.classproperty import classproperty
@@ -183,23 +183,92 @@ class ScrewMotionParameters:
         :param screw_axis_entries: The screw axis :math:`S` the child is guessed to move
             along.
         :return: The guess with the first observation as the pose at position zero and
-            the position at each observation the sum of the steps of
-            :meth:`standardized_steps` projected onto :math:`S`, oriented so that the
-            last position is not negative.
+            the position at each observation the sum of the :meth:`estimate_position_steps`,
+            oriented so that the last position is not negative.
         """
-        standardized_screw_axis = (
-            screw_axis_entries / noise.exponential_coordinate_standard_deviations
-        )
-        position_steps = (
-            cls.standardized_steps(observations=observations, noise=noise)
-            @ standardized_screw_axis
-            / (standardized_screw_axis @ standardized_screw_axis)
+        position_steps = cls.estimate_position_steps(
+            observations=observations,
+            noise=noise,
+            screw_axis_entries=screw_axis_entries,
         )
         orientation = np.copysign(1.0, position_steps.sum())
         return cls(
             reference_parent_T_child=observations.parent_T_child_stack[0],
             positions=np.concatenate([[0.0], np.cumsum(orientation * position_steps)]),
             screw_axis_entries=orientation * screw_axis_entries,
+        )
+
+    @classmethod
+    def estimate_position_steps(
+        cls,
+        *,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        screw_axis_entries: npt.NDArray[np.float64],
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param screw_axis_entries: The screw axis :math:`S` the child is guessed to move
+            along.
+        :return: The change of position along :math:`S` that explains each step between
+            consecutive observations best given the noise, shape (n - 1,); zero where
+            the noise hides even half a revolution about :math:`S`.
+        """
+        if not noise.observes_every_orientation_axis:
+            return cls.estimate_partly_observed_steps(
+                observations=observations,
+                noise=noise,
+                screw_axis_entries=screw_axis_entries,
+            )
+        standardized_screw_axis = (
+            screw_axis_entries / noise.exponential_coordinate_standard_deviations
+        )
+        return (
+            cls.standardized_steps(observations=observations, noise=noise)
+            @ standardized_screw_axis
+            / (standardized_screw_axis @ standardized_screw_axis)
+        )
+
+    @classmethod
+    def estimate_partly_observed_steps(
+        cls,
+        *,
+        observations: PoseObservations,
+        noise: ObservationNoise,
+        screw_axis_entries: npt.NDArray[np.float64],
+    ) -> npt.NDArray[np.float64]:
+        """
+        :return: The steps of :meth:`estimate_position_steps` from what is observed: the
+            path of the child's origin and its turns about the observed axes.
+        """
+        poses = observations.parent_T_child_stack
+        rotation, translation = np.split(screw_axis_entries, 2)
+        turns = Rotation.from_matrix(
+            observations.displacements_between_observations[:, :3, :3]
+        ).as_rotvec()
+        observed_steps, expected_steps = (
+            np.hstack(
+                [
+                    np.einsum("nji,nj->ni", poses[:-1, :3, :3], turn)
+                    / noise.orientation_standard_deviations,
+                    shift / noise.position_standard_deviation,
+                ]
+            )
+            for turn, shift in (
+                (turns, np.diff(poses[:, :3, 3], axis=0)),
+                (
+                    np.broadcast_to(rotation, turns.shape),
+                    translation + np.cross(rotation, poses[:-1, :3, 3]),
+                ),
+            )
+        )
+        visibility = np.sum(expected_steps**2, axis=1)
+        # the variance of a step is that of two observations, over its visibility
+        is_visible = visibility * np.pi**2 > 2.0 * rotation @ rotation
+        return np.divide(
+            np.sum(observed_steps * expected_steps, axis=1),
+            visibility,
+            out=np.zeros(len(visibility)),
+            where=is_visible,
         )
 
     @classmethod
@@ -237,8 +306,9 @@ class ScrewMotionParameters:
             self.positions,
             self.screw_axis_entries,
             noise.position_standard_deviation,
-            noise.orientation_standard_deviation,
+            noise.orientation_standard_deviations,
             errors,
+            np.empty((len(self.positions), 3, 3)),
             np.empty((len(self.positions), 4, 4)),
         )
         return errors
@@ -265,6 +335,7 @@ class ScrewMotionParameters:
         """
         count = len(self.positions)
         errors = np.empty((count, 6))
+        relative_rotations = np.empty((count, 3, 3))
         predicted = np.empty((count, 4, 4))
         screw_motion_least_squares.predict_errors(
             observations.parent_T_child_stack,
@@ -272,8 +343,9 @@ class ScrewMotionParameters:
             self.positions,
             self.screw_axis_entries,
             noise.position_standard_deviation,
-            noise.orientation_standard_deviation,
+            noise.orientation_standard_deviations,
             errors,
+            relative_rotations,
             predicted,
         )
         shared_jacobians = np.empty((count, 6, 12))
@@ -288,10 +360,11 @@ class ScrewMotionParameters:
         screw_motion_least_squares.linearize(
             predicted,
             errors,
+            relative_rotations,
             self.positions,
             self.screw_axis_entries,
             noise.position_standard_deviation,
-            noise.orientation_standard_deviation,
+            noise.orientation_standard_deviations,
             loss.scale,
             True,
             shared_jacobians,
@@ -581,6 +654,9 @@ class ScrewMotionFit:
             loss=loss,
             screw_axis_entries=self.screw_axis.to_np(),
             error_correlation=error_correlation,
+            unobserved_rotation_twists=self.noise.compute_unobserved_rotation_twists(
+                parent_T_child=self.reference_parent_T_child
+            ),
         )
 
     def axis_line_estimate(

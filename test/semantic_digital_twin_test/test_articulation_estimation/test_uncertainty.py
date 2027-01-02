@@ -43,7 +43,7 @@ def tracker_noise() -> ObservationNoise:
     """
     The noise of a good motion tracker: a millimeter and a quarter of a degree.
     """
-    return ObservationNoise(
+    return ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
 
@@ -91,7 +91,7 @@ def observed_door(
     poses[:, :3, 3] += noise.position_standard_deviation * errors[:, :3]
     poses[:, :3, :3] = (
         Rotation.from_matrix(poses[:, :3, :3])
-        * Rotation.from_rotvec(noise.orientation_standard_deviation * errors[:, 3:])
+        * Rotation.from_rotvec(noise.orientation_standard_deviations * errors[:, 3:])
     ).as_matrix()
     return PoseObservations(parent_T_child_stack=poses)
 
@@ -390,11 +390,11 @@ def test_a_model_error_adds_its_variance_as_often_as_it_outlasts_the_noise():
     """
     An error correlated five times as long as the noise adds five times its variance.
     """
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
     model_error = ModelError(
-        standard_deviations=ObservationNoise(
+        standard_deviations=ObservationNoise.isotropic(
             position_standard_deviation=0.002, orientation_standard_deviation=0.01
         ),
         error_correlation=KnownErrorCorrelation(
@@ -414,8 +414,8 @@ def test_a_model_error_adds_its_variance_as_often_as_it_outlasts_the_noise():
     assert added.position_standard_deviation == pytest.approx(
         np.sqrt(0.001**2 + ratio * 0.002**2)
     )
-    assert added.orientation_standard_deviation == pytest.approx(
-        np.sqrt(0.005**2 + ratio * 0.01**2)
+    assert added.orientation_standard_deviations == pytest.approx(
+        np.full(3, np.sqrt(0.005**2 + ratio * 0.01**2))
     )
 
 
@@ -423,7 +423,7 @@ def test_no_model_error_leaves_the_noise():
     """
     A joint that moves exactly along a screw axis adds nothing to the sensor's noise.
     """
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
     assert (

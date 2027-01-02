@@ -140,7 +140,7 @@ def disturbed_poses(
         Rotation.from_matrix(poses[:, :3, :3])
         * Rotation.from_rotvec(
             random_numbers.normal(
-                scale=noise.orientation_standard_deviation, size=(len(poses), 3)
+                scale=noise.orientation_standard_deviations, size=(len(poses), 3)
             )
         )
     ).as_matrix()
@@ -152,7 +152,7 @@ def observation_noise() -> ObservationNoise:
     """
     The noise of a good motion tracker: a millimeter and a quarter of a degree.
     """
-    return ObservationNoise(
+    return ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
 
@@ -162,7 +162,7 @@ def exact_observation() -> ObservationNoise:
     """
     No noise, for observing a motion as it is.
     """
-    return ObservationNoise(
+    return ObservationNoise.isotropic(
         position_standard_deviation=0.0, orientation_standard_deviation=0.0
     )
 
@@ -359,7 +359,7 @@ def test_fit_of_exact_observations_has_no_error(
     """
     Poses observed without noise are reproduced exactly.
     """
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=1.0, orientation_standard_deviation=1.0
     )
     observations = screw_motions()[motion_name].observe(noise=exact_observation, seed=0)
@@ -376,7 +376,7 @@ def test_fit_of_an_exact_translation_does_not_turn(
     Without noise, a translation is fit as one: the child does not turn, and its
     positions are the distances it slid.
     """
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
     motion = screw_motions()["prismatic"]
@@ -396,7 +396,7 @@ def test_fit_of_an_exact_rotation_has_no_pitch(exact_observation: ObservationNoi
     """
     Without noise, a rotation is fit without advancing along its axis.
     """
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
 
@@ -456,7 +456,7 @@ def test_created_connection_moves_the_child_as_the_fit_predicts(
     At each fitted position, the created connection puts the child where the fit
     predicts it for that observation, whether the fit turns the child or not.
     """
-    noise = ObservationNoise(
+    noise = ObservationNoise.isotropic(
         position_standard_deviation=0.001, orientation_standard_deviation=0.005
     )
     fit = ScrewMotionFit.fit(

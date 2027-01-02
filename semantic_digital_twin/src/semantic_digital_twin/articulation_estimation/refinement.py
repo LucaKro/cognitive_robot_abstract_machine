@@ -306,7 +306,8 @@ class ScrewMotionRefinement:
             parameters.positions,
             parameters.screw_axis_entries,
             self.noise.position_standard_deviation,
-            self.noise.orientation_standard_deviation,
+            self.noise.orientation_standard_deviations,
+            self.noise.exponential_coordinate_standard_deviations,
             self.loss.scale,
             iteration_count,
             self.relative_cost_tolerance,
@@ -336,7 +337,7 @@ class ScrewMotionRefinement:
             parameters.positions,
             parameters.screw_axis_entries,
             self.noise.position_standard_deviation,
-            self.noise.orientation_standard_deviation,
+            self.noise.orientation_standard_deviations,
             self.loss.scale,
             *self.prior_term.to_tuple(),
         )
